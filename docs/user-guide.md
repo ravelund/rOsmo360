@@ -1,6 +1,6 @@
 # rOsmo360 user guide
 
-rOsmo360 plays and edits 360° video from the **DJI Osmo 360**. It reads the camera's `.OSV` files directly, stitches the two lenses, keeps the horizon level, and lets you look around, cut clips together, move the camera's view with keyframes, add transitions, music, colour effects, titles and logos, and export a finished video. Footage filmed in D-Log M is recognised and turned into normal colours with DJI's LUT. Ordinary videos (from a phone, a drone or an action camera) and photos go in the same edit.
+rOsmo360 plays and edits 360° video from the **DJI Osmo 360**. It reads the camera's `.OSV` files directly, stitches the two lenses, keeps the horizon level, and lets you look around, cut clips together, move the camera's view with keyframes, add transitions, cutaways on a second video track, music, colour effects, titles and logos, and export a finished video. Footage filmed in D-Log M is recognised and turned into normal colours with DJI's LUT. Ordinary videos (from a phone, a drone or an action camera) and photos go in the same edit.
 
 Part 1 walks through the app itself; everything there is done with the mouse and keyboard. Part 2 covers the command line, for batches, scripts and a few extra tools. For building rOsmo360 from source, see the [README](../README.md).
 
@@ -74,15 +74,15 @@ The first clip starts playing as soon as it has loaded; the others load behind i
 
 ## 2. The window
 
-![The rOsmo360 editor: a rock tower under the title "Kyrkja, July 2026" with a small logo in the corner, and underneath the transport row, the view angles (Yaw 20, Pitch 4, Roll 0, FOV 70, Correction 0) and the timeline: the seek bar, a Text and an Overlay lane, four cuts with a transition between each, their keyframe rows and a soundtrack lane with its waveform](guide/editor.jpg)
+![The rOsmo360 editor: a rock tower under the title "Kyrkja, July 2026" with a small logo in the corner, and underneath the transport row, the view angles (Yaw 20, Pitch 4, Roll 0, FOV 70, Correction 0) and the timeline: the seek bar, a Text and an Overlay lane, Video 2 with one cut, four cuts with a transition between each, their keyframe rows and a soundtrack lane with its waveform](guide/editor.jpg)
 
 From top to bottom:
 
 1. **The top bar**: projects, clips, the picture's settings, the export and what is playing.
 
-   ![The top bar: icons for settings, new project, add clips, add music, add overlay pictures, add text, open project, save and save as; Aspect 16:9; the export icon; the Stabilisation, Projection and Source pickers and the Full res switch; on the right the audio meter, fullscreen and two dimmed status icons](guide/top-bar.png)
+   ![The top bar: icons for settings, new project, add clips, add music, add clips to Video 2, add overlay pictures, add text, open project, save and save as; Aspect 16:9; the export icon; the Stabilisation, Projection and Source pickers and the Full res switch; on the right the audio meter, fullscreen and two dimmed status icons](guide/top-bar.png)
 
-   The icons, from the left: **settings** (a cog; see [Settings](#16-settings)), **new project** (a page with a plus), **add clips** (a film strip with a plus), **add music** (a note with a plus), **add overlay pictures** (a picture with a plus) and **add text** (a T with a plus; see [Titles and overlays](#11-titles-and-overlays)), **open a project** (a folder), **save** (a diskette; dimmed when there's nothing new to save) and **save as** (a diskette with a pencil). Then the **Aspect** of the picture, and **export** (an arrow out of a tray), which opens the [Export panel](#14-exporting-video). While an export or a colour track runs, its progress shows here, with a crossed circle to stop it.
+   The icons, from the left: **settings** (a cog; see [Settings](#16-settings)), **new project** (a page with a plus), **add clips** (a film strip with a plus), **add music** (a note with a plus), **add clips to Video 2** (two stacked frames with a plus; see [A second video track](#a-second-video-track)), **add overlay pictures** (a picture with a plus) and **add text** (a T with a plus; see [Titles and overlays](#11-titles-and-overlays)), **open a project** (a folder), **save** (a diskette; dimmed when there's nothing new to save) and **save as** (a diskette with a pencil). Then the **Aspect** of the picture, and **export** (an arrow out of a tray), which opens the [Export panel](#14-exporting-video). While an export or a colour track runs, its progress shows here, with a crossed circle to stop it.
 
    Next come the cut's **Stabilisation** and **Projection** pickers, the playback **Source** and the **Full res** switch (see [Watching a clip](#3-watching-a-clip)). Ordinary videos and photos have neither stabilisation nor projection, so those are left out while one plays.
 
@@ -92,15 +92,15 @@ From top to bottom:
 
 3. **The transport row**: play, photos, the time, the view's keyframes, the cut tools, timeline zoom, and sound.
 
-   ![The transport row: play, save view, save 360°, the time, add and delete keyframe, the Ease and Follow pickers, the eyedropper, the FOV slider, reset view, the Effects panel, transitions, split, delete, undo, redo, the timeline zoom, and the speaker](guide/transport.png)
+   ![The transport row: play, save view, save 360°, the time, add and delete keyframe, the Ease and Follow pickers, the eyedropper, the FOV slider, reset view, the Effects panel, transitions, split, to the other track, delete, undo, redo, the timeline zoom, and the speaker](guide/transport.png)
 
-   After the eyedropper come the **FOV** slider (the zoom) and **reset view** (a turn-back arrow), then **Effects** (three sliders; opens the [Effects panel](#10-effects-colour-opacity-and-fades)) and **transitions** (two overlapping frames; see [Transitions](#8-transitions-and-crossfades)). The **speaker** on the right opens the [Audio panel](#9-music-and-sound); it shows a cross while muted.
+   After the eyedropper come the **FOV** slider (the zoom) and **reset view** (a turn-back arrow), then **Effects** (three sliders; opens the [Effects panel](#10-effects-colour-opacity-and-fades)) and **transitions** (two overlapping frames; see [Transitions](#8-transitions-and-crossfades)). Among the cut tools, **split** (scissors), **to the other track** (an arrow down beside an arrow up; see [A second video track](#a-second-video-track)) and **delete** (a bin). The **speaker** on the right opens the [Audio panel](#9-music-and-sound); it shows a cross while muted.
 
 4. **The view angles**: the view as numbers, for typing a framing in exactly (see [Typing the view](#typing-the-view)). Settings can hide this row.
 
-5. **The timeline**, from the top: the seek bar, the **Text** lane and the **Overlay** lane (once they have something in them, each with its own keyframe rows), the cuts of your edit with thumbnails, their **Effects** and **View** keyframe rows, and the music lane.
+5. **The timeline**, from the top: the seek bar, the **Text** lane and the **Overlay** lane (once they have something in them, each with its own keyframe rows), **Video 2** (a second video track, for cuts that play over the main one), the cuts of your edit with thumbnails, their **Effects** and **View** keyframe rows, and the music lane.
 
-   ![The timeline: the seek bar along the top with the playhead running down through every lane; a teal title block on the Text lane and an orange logo block on the Overlay lane, each with Effects and Motion rows; four cuts with thumbnails and labels such as "0045 · 12.0 s" and "0026 · 10.0 s · world lock", a mark over each overlap (a diagonal for a wipe, a ring for a spin, an X for a dissolve) and a light-blue sound line; the Effects and View rows with keyframe marks; and a green soundtrack lane with its waveform and an orange volume line](guide/timeline.png)
+   ![The timeline: the seek bar along the top with the playhead running down through every lane; a teal title block on the Text lane and an orange logo block on the Overlay lane, each with Effects and Motion rows; Video 2 with one short cut near the end, a cross at each end for its dissolve in and out; four cuts with thumbnails and labels such as "0045 · 12.0 s" and "0026 · 10.0 s · world lock", a mark over each overlap (a diagonal for a wipe, a ring for a spin, an X for a dissolve) and a light-blue sound line; the Effects and View rows with keyframe marks; and a green soundtrack lane with its waveform and an orange volume line](guide/timeline.png)
 
    On the cuts, a mark over an overlap is a transition (an **X** for a crossfade; see [Transitions](#8-transitions-and-crossfades)) and a light-blue line a cut's own sound level. Each track's keyframes sit in faint rows under it, named at the left: **View** for the camera's keyframes (see [Keyframes](#7-keyframes-moving-the-camera)), **Effects** for colour ([Effects](#10-effects-colour-opacity-and-fades)), and **Motion** for where an overlay is ([Titles and overlays](#11-titles-and-overlays)). Click a mark to jump to it, and drag it to move it to another moment. In the music lane, the orange line is the music's volume.
 
@@ -183,6 +183,25 @@ Playback runs through the cuts in order, straight on from one into the next, eve
 Each cut shows thumbnails of its footage, the view straight ahead. They fill in a moment after a clip loads; a long clip takes a few seconds the first time.
 
 A cut's label shows its clip and length, its stabilisation when it differs, and its note when there's room. Notes come from the project file, so whoever put the edit together can say what each cut is for; the player shows them but doesn't edit them yet.
+
+### A second video track
+
+**Video 2** is a second row of cuts, above the main one. A cut there plays *over* the main track for as long as it lasts, and where Video 2 is empty the main track shows. Use it for cutaways: a few seconds of another angle, a drone shot or a phone clip dropped over a stretch of your main footage, without cutting the main track up.
+
+- **Add clips to it**: put the playhead where the cut should start and click **add clips to Video 2** (two stacked frames with a plus) in the top bar. Several clips go in one after another.
+- **Place it**: drag the cut sideways to where it should play. It snaps to the main track's cut changes and to the playhead. Its edges trim it, **C** splits it at the playhead and **Shift+Delete** removes it, as on the main track.
+- **Everything else is the same**: keyframes, stabilisation, effects, a LUT, volume points and file information work as on any cut. Its keyframe rows sit under it.
+- **What it covers is marked**: on the main track, the stretch under a Video 2 cut is darkened and hatched. That footage isn't seen, and a transition on the main track under it isn't either.
+- **The sound**: the main track's sound carries on underneath, and the Video 2 cut's own sound is mixed over it. Turn either down with [volume points](#volume-points): Ctrl+click the cut to add one.
+- **The edit's length** is the main track's. A Video 2 cut that runs past the end is cut off there.
+
+![The end of the timeline: a 4.5-second cut on Video 2 with a cross at each end, its keyframe mark under it, and on the main track below the stretch it covers darkened and hatched](guide/video-2.png)
+
+**Moving a cut between the tracks.** Drag a cut from the main track up onto Video 2 and let go: it lands where it was playing (or the nearest free place), and the cuts after it on the main track move up to close the gap. Drag a Video 2 cut down onto the main track and it goes in at the nearest cut change, pushing the later cuts along. Or select a cut and press **V**, or click **to the other track** in the transport row. The main track always keeps at least one cut, and a cut that has no room on Video 2 before the edit ends stays where it is.
+
+**Coming in and going out.** A Video 2 cut can dissolve, wipe or slide in over the main track and out again: see [Transitions](#8-transitions-and-crossfades).
+
+**Seeing through it.** Turn a Video 2 cut's **Opacity** down in the [Effects panel](#10-effects-colour-opacity-and-fades) and the main track shows through it: 50% is an even mix of the two. Keyframe it to bring a cutaway up out of the main picture and let it sink back.
 
 ### Ordinary videos and photos
 
@@ -318,6 +337,11 @@ Picking a style gives the cut a 1 second transition. Wipe, push, slide and spin 
 
 The edit gets shorter by each transition, since the cuts overlap. No extra footage is needed: it uses the end of the first cut and the start of the second, as you trimmed them. It can't be longer than either cut allows, and trimming a cut shorter shortens its transition to fit. The first cut has none, as nothing comes before it.
 
+**On Video 2** a cut has two transitions: how it comes **in** over the main track and how it goes **out** to it again. With a Video 2 cut selected the panel shows both, each with its own style, direction and length. On the timeline, Shift-drag the cut's left edge for the way in and its right edge for the way out. The main track's sound carries on throughout; the Video 2 cut's own sound fades in and out with them.
+
+- A transition stops short of a cut change on the main track, so a Video 2 cut that should dissolve in needs to start a little clear of one.
+- Two Video 2 cuts can overlap each other: hold **Shift** and drag one partly over the other. The overlap is a transition between the two (the later cut's), and the main track stays covered through it.
+
 **Framing the cut that comes in.** In the overlap, the playhead belongs to the earlier cut, so keyframes and looking around act on that one. To work on the later cut there, click it (on the X, the later cut is on top), with playback paused: the view shows that cut on its own, and K, Delete, `[` `]`, the Ease and Follow pickers and looking around all act on it. Click the earlier cut to switch back. Playing always shows the transition, and so does scrubbing while the Transitions panel is open, so you can drag through a transition to judge it.
 
 During a transition the player decodes both cuts at once. On the **Proxy (LRF)** source that's smooth; at OSV 1920 or full size it may lag on most computers, but the export is never affected.
@@ -385,7 +409,7 @@ Click **Effects** (three sliders) in the transport row, or press **G**, to open 
 | **Saturation** | Less or more colour; all the way down is black and white |
 | **Vibrance** | More colour mostly where there's little, sparing what's already colourful |
 | **Vignette** | Darker corners |
-| **Opacity** | How much shows: less fades the cut towards black (an overlay towards see-through) |
+| **Opacity** | How much shows: less fades the cut towards black (a Video 2 cut or an overlay towards see-through) |
 
 The turn-back arrow next to a value sets it back to none. A little goes a long way: exposure ±0.3, highlights −0.3 under a bright sky, and some vibrance are often all a shot needs.
 
@@ -404,6 +428,12 @@ More in the panel:
 - **Rolling shutter**, under Correction: the correction of the sensor's line-by-line readout (see [Stabilisation](#5-stabilisation)), for the whole edit.
 
 **Opacity** fades a cut out and in within the edit: ease it from 100% to 0% over a second for a fade to black between two cuts, or use it on a title or logo to fade it in and out. For the edit's own start and end, use the fades.
+
+On a cut on **Video 2**, Opacity is how much of it shows over the main track instead: at 50% the two are mixed evenly, at 0% only the main track is left. Three things to know:
+
+- Under a see-through cut, a transition on the main track becomes a plain cut.
+- Two Video 2 cuts that overlap each other aren't see-through: there Opacity fades to black, as on the main track.
+- A spin in or out of a see-through cut becomes a dissolve.
 
 Effects apply to the framed picture after stitching, so what you see in the player is what the export gives, and a crossfade blends two graded cuts. Press **G** again, click the Effects icon, or click the **✕** at the top of the panel to close it.
 
@@ -526,7 +556,7 @@ The export renders the whole edit at full resolution, with the sound joined acro
 
 Exports render on the GPU. On an RTX 3090 that's about 21 frames a second at 1080p, so a one-minute edit takes about a minute and a half. You can keep using the player while it runs. An MP4's colours are rounded to 8 bits at the very end with a touch of fine grain (dithering), so smooth skies don't break into bands; the Resolve format keeps 10 bits instead.
 
-**A file per cut** (Clips) is for finishing the edit elsewhere. Export then asks for a folder, and the files are named after the project: `My hike - 001.mp4`, `My hike - 002.mp4` and so on, in timeline order. Each piece of music is written beside them as `My hike - music 001.wav` and on (48 kHz, 24-bit). The clips are left for the other editor to finish: no transitions, fades, sound levels, titles or overlays, and the music unfaded at its own level. **Graded** appears under it: tick it to give the clips their LUTs and effects, or leave it off to have them as shot, to grade in the other editor (D-Log M stays log, for your own LUT there). With the DaVinci Resolve format you get one `.mov` per cut, ready to drop into Resolve.
+**A file per cut** (Clips) is for finishing the edit elsewhere. Export then asks for a folder, and the files are named after the project: `My hike - 001.mp4`, `My hike - 002.mp4` and so on, in timeline order, then the cuts on Video 2 as `My hike - V2 001.mp4` and on. Each piece of music is written beside them as `My hike - music 001.wav` and on (48 kHz, 24-bit). The clips are left for the other editor to finish: no transitions, fades, sound levels, titles or overlays, and the music unfaded at its own level. **Graded** appears under it: tick it to give the clips their LUTs and effects, or leave it off to have them as shot, to grade in the other editor (D-Log M stays log, for your own LUT there). With the DaVinci Resolve format you get one `.mov` per cut, ready to drop into Resolve.
 
 ## 15. Saving photos
 
@@ -574,6 +604,7 @@ The ✕ at the top closes the panel.
 | `[` / `]` | Previous / next keyframe |
 | Delete | Delete the keyframe here (or the selected song, volume point, title or overlay) |
 | C | Split the cut at the playhead (or the selected song) |
+| V | Move the selected cut to the other video track |
 | G | Open or close the Effects panel |
 | T | Open or close the Transitions panel |
 | Ctrl+E | Open or close the Export panel |
@@ -589,7 +620,7 @@ The ✕ at the top closes the panel.
 | Esc | Cancel drawing a colour box |
 | Shift (turning an overlay) | Turn in 15° steps |
 
-With the mouse: drag in the view to look around, right-drag to roll, scroll to zoom. On the timeline, click to seek, click a keyframe mark to jump to it, drag any mark (view, effects or motion) to retime it, right-click a cut, song or picture for its file information, drag a cut to move it or its edges to trim it, and scroll to zoom. **Shift**-drag a cut's left edge to set its transition's length, or a song onto its neighbour to crossfade them; **Ctrl**-click a cut or the music lane to add a volume point. Paused, drag a selected title or overlay in the view to move it, a corner to size it and the knob above it to turn it.
+With the mouse: drag in the view to look around, right-drag to roll, scroll to zoom. On the timeline, click to seek, click a keyframe mark to jump to it, drag any mark (view, effects or motion) to retime it, right-click a cut, song or picture for its file information, drag a cut to move it (up onto Video 2, or down from it, to change its track) or its edges to trim it, and scroll to zoom. **Shift**-drag a cut's left edge to set its transition's length (on Video 2 the right edge too, for the way out), or a song onto its neighbour to crossfade them; **Ctrl**-click a cut or the music lane to add a volume point. Paused, drag a selected title or overlay in the view to move it, a corner to size it and the knob above it to turn it.
 
 Keys only work while you're not typing: in the Text panel's box or a view angle, the keys type.
 

@@ -1,6 +1,6 @@
 # rOsmo360
 
-A 360° video player and editor for **DJI Osmo 360** footage, written in Rust. It plays the camera's `.OSV` files directly: it stitches the two fisheye lenses, stabilises with the camera's gyro data and lets you look around freely, without going through DJI Studio. Then you can cut clips together on a timeline, with ordinary videos and photos beside them, keyframe the camera's view, add transitions, music, colour effects, titles and logos, and export a framed video.
+A 360° video player and editor for **DJI Osmo 360** footage, written in Rust. It plays the camera's `.OSV` files directly: it stitches the two fisheye lenses, stabilises with the camera's gyro data and lets you look around freely, without going through DJI Studio. Then you can cut clips together on a timeline, with ordinary videos and photos beside them, keyframe the camera's view, add transitions, cutaways on a second video track, music, colour effects, titles and logos, and export a framed video.
 
 ![rOsmo360 editing a mountain hike: a rock tower under the title "Kyrkja, July 2026" with a small logo in the corner, and below it the view angles and the timeline: a text lane and an overlay lane, cuts from four clips with transitions between them, thumbnails and keyframe rows, and a soundtrack lane with its waveform and volume line](docs/screenshot.png)
 
@@ -48,6 +48,7 @@ I vibed this tool primarily for Linux, since I couldn't find anything close to D
 - **Follow a subject by colour**: `rosmo360 track` finds a coloured subject (a friend's jacket, a tent) through a clip, and keyframes can follow it the same way.
 - **Stabilisation per cut**: one cut world-locked, the next following the horizon.
 - **Transitions** between cuts, picture and sound: a dissolve (crossfade), a dip to black or white, a wipe, a push, a slide, or a spin that whips the 360° view round into the next cut with motion blur. Select a cut in the overlap to frame it on its own.
+- **A second video track** over the main one, for cutaways: a cut there covers the main track while it plays, comes in and goes out through a transition of its own, and has its sound mixed over the main track's, which carries on underneath. Turn its opacity down and the main track shows through. Drag cuts between the two tracks.
 - **Music**: songs on a lane of their own under the edit, to move, trim, split and crossfade; it fades out by itself where the video ends. A project can start from a song.
 - **Sound levels**: one slider for the clips' sound and one for the music, plus volume points over time on the music and on each cut's own sound, to dip the music under talk or tame the wind.
 - **Colour effects**, keyframed per cut: exposure (brightening rolls highlights off instead of burning them out), contrast, highlights and shadows, temperature and tint (with a white-balance eyedropper), saturation, vibrance, a vignette and opacity, in a side panel, after the cut's LUT and its strength (keyframed too, so a LUT can fade in). Plus fades from and to black for the whole edit.
@@ -151,6 +152,9 @@ In the player:
 | Split the cut at the playhead | C, or ✂ |
 | Trim / move a cut | Drag its edge / drag the cut on the timeline |
 | Delete the selected cut | Shift+Delete, or 🗑 |
+| Add a cut over the main track (Video 2) | Put the playhead where it should start and click the two stacked frames with a plus; drag it to place it |
+| Move a cut to the other video track | Drag it up onto Video 2 or down onto the main track, or select it and press V |
+| See the main track through a Video 2 cut | Select it and turn Opacity down in the Effects panel (G) |
 | Transition into a cut | Select it and press T (or the transitions button): pick dissolve, dip, wipe, push, slide or spin, its direction and length; or Shift-drag its left edge for a dissolve of any length |
 | Frame the cut coming in during a transition | Pause in the overlap and click that cut |
 | Add music | The note with a plus (top bar or start screen); it goes after the music already there |
@@ -248,6 +252,20 @@ And the edit as a whole: `sound` (the clips' level in dB), `fades` (seconds from
 ```
 
 A music clip plays `in` to `out` of its song from `at` in the edit; two may overlap partly, which crossfades them. Its `keyframes` are volume points in edit time, in dB on top of `volume`. The export ends with the last cut, fading out music that runs on.
+
+A second video track goes in `video`, a list holding one track whose `cuts` are cuts like the main track's, each placed at `at` seconds in the edit and covering the main track while it plays:
+
+```json
+{
+  "cuts": [{"input": "CAM_0037.OSV", "in": 0, "out": 30}],
+  "video": [{"cuts": [
+    {"input": "phone.mp4", "at": 8, "in": 2, "out": 6, "crossfade": 0.6, "out_crossfade": 0.6, "out_transition": "dip-black"},
+    {"input": "CAM_0043.OSV", "at": 18, "in": 5, "out": 9, "effects": [{"t": 5, "opacity": 0.5}]}
+  ]}]
+}
+```
+
+`crossfade` and `transition` are how such a cut comes in over the main track, `out_crossfade` and `out_transition` how it goes out to it again (the same styles; left out, it cuts). The main track's sound carries on under it and its own is mixed over that, fading with its transitions. The edit is as long as the main track: a cut reaching past its end is cut off. Two of its cuts may overlap partly, which is a transition between them (the later one's `transition`). With `opacity` under 1 in its `effects` the main track shows through it; under such a cut a transition on the main track becomes a plain cut, and a spin in or out of it a dissolve. Clips export writes these cuts after the main track's, as `edit - V2 001.mp4` and on.
 
 Titles go in `text` and pictures in `overlays`, each a list of lanes (the first lowest; text over the overlays) holding items one after another, in edit time like music:
 
