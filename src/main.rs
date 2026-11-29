@@ -1017,6 +1017,7 @@ fn export(project: &project::Project, opts: &StitchOpts, out: &ExportOpts, progr
     let mut plan: Vec<(usize, f64, usize)> = Vec::with_capacity(cuts.len());
     let mut overlap = vec![0usize; cuts.len()];
     let mut at = 0.0; // where the cut before ends on the edit
+    let mut began: Vec<f64> = Vec::with_capacity(cuts.len()); // where each starts on it
     for (n, (cut, &i)) in cuts.iter().zip(of_cut).enumerate() {
         let p = &pipelines[i];
         let from = (cut.start - handles).max(0.0);
@@ -1034,13 +1035,29 @@ fn export(project: &project::Project, opts: &StitchOpts, out: &ExportOpts, progr
         }
         let mut starts = at;
         if n > 0 {
-            let room = (plan[n - 1].2 - overlap[n - 1]).min(frame(len).saturating_sub(1)).saturating_sub(1);
             let asked = frame(at) - frame((at - cut.crossfade.max(0.0)).max(0.0));
+            // A see-through piece is all overlap, the piece beneath it
+            // ending with it: neither keeps a frame to itself.
+            let room = match cut.over {
+                Some(_) => (plan[n - 1].2 - overlap[n - 1]).min(frame(len)),
+                None => (plan[n - 1].2 - overlap[n - 1]).min(frame(len).saturating_sub(1)).saturating_sub(1),
+            };
             overlap[n] = asked.min(room);
             starts = if asked <= room { at - cut.crossfade.max(0.0) } else { (frame(at) - overlap[n]) as f64 / fps };
         }
         at = starts + len;
-        plan.push((i, p.snap(from), (frame(at) - frame(starts)).max(overlap[n] + 1)));
+        let least = if cut.over.is_some() { overlap[n].max(1) } else { overlap[n] + 1 };
+        // A piece going on where an earlier one of its cut left off (the
+        // main track either side of an upper cut, a see-through cut across
+        // a cut change beneath it) goes on frame by frame: snapped on its
+        // own, 52.0 s after 60 frames from 50.0 s repeated one.
+        let on = (n.saturating_sub(3)..n).rev().find(|&m| of_cut[m] == i && ((cut.start - cuts[m].start) - (starts - began[m])).abs() < 0.5 / fps);
+        let first = match on {
+            Some(m) => plan[m].1 + (frame(starts) as f64 - frame(began[m]) as f64) / fps,
+            None => p.snap(from),
+        };
+        began.push(starts);
+        plan.push((i, first, (frame(at) - frame(starts)).max(least)));
     }
     Ok((plan, overlap))
     };
@@ -1093,7 +1110,8 @@ fn export(project: &project::Project, opts: &StitchOpts, out: &ExportOpts, progr
         for (n, &(i, start, frames)) in cuts.clone().zip(&plan[cuts.clone()]) {
             let tail = if n + 1 < cuts.end { overlap[n + 1] } else { 0 };
             let head = if n > cuts.start { overlap[n] } else { 0 };
-            sink.cut(frames, head, tail, project.cuts[n].transition)?;
+            let piece = &project.cuts[n];
+            sink.cut(frames, head, tail, Box::new(move |p| piece.layers(p)))?;
             let size = out.size;
             let mut tick = |n: usize| progress(done + n, total);
             // Framed by its keyframes and graded by its effects (in the whole
@@ -1111,6 +1129,11 @@ fn export(project: &project::Project, opts: &StitchOpts, out: &ExportOpts, progr
                     c.lut = None;
                 } else if whole {
                     c.grade.black = project.black_at(n, t);
+                    // A see-through piece's opacity is how much of it shows
+                    // over the main track (`Cut::layers`), not a fade to black.
+                    if project.cuts[n].over.is_some() {
+                        c.grade.opacity = 1.0;
+                    }
                 }
                 // A file per cut has no transitions, so no spin's turn.
                 if whole {

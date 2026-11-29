@@ -224,6 +224,10 @@ pub struct Timeline {
     pub selected_overlay: Option<crate::overlay::ItemRef>,
     /// The rows' heights, from the divider's scale.
     pub rows: Rows,
+    /// Where the upper track hides the main one (edit time, from and to):
+    /// veiled on the main track, so what's under it (a crossfade's mark
+    /// among it) doesn't look as if it plays.
+    pub hidden: Vec<(f64, f64)>,
 }
 
 #[derive(Default)]
@@ -235,8 +239,9 @@ pub enum Drag {
     /// Trimming a cut's in (`start`) or out point. The scale is kept from
     /// the press: the timeline rescales as the edit's length changes.
     Trim { cut: usize, start: bool, x0: f32, from: f64, per_px: f64 },
-    /// Moving a cut; `to` is where it would go.
-    Move { cut: usize, x0: f32, moved: bool, to: usize },
+    /// Moving a cut; `to` is where it would go, and (`x`, `y`) where the
+    /// pointer is: above the canvas, over the track above, it goes there.
+    Move { cut: usize, x0: f32, moved: bool, to: usize, x: f32, y: f32 },
     /// Dragging the scrollbar, which was at `start` when pressed at `x0`.
     Scroll { x0: f32, start: f64 },
     /// Moving music clip `clip`, which started at `at` when pressed at `x0`.
@@ -250,8 +255,10 @@ pub enum Drag {
     /// Shift-dragging upper cut `cut`'s end edge: its way out; dragging
     /// right lengthens it.
     OutCrossfade { cut: usize, x0: f32, from: f64, per_px: f64 },
-    /// Moving upper cut `cut`, which started at `at` when pressed at `x0`.
-    UpperMove { cut: usize, x0: f32, at: f64, per_px: f64 },
+    /// Moving upper cut `cut`, which started at `at` when pressed at `x0`;
+    /// `y` is where the pointer is: let go below the canvas, over the main
+    /// track, the cut goes down into it.
+    UpperMove { cut: usize, x0: f32, at: f64, per_px: f64, y: f32 },
     /// Dragging music volume point `key`.
     Volume { key: usize },
     /// Dragging cut `cut`'s sound point `key`.
@@ -479,6 +486,7 @@ impl Timeline {
             volume: Vec::new(),
             overlays: Vec::new(),
             texts: Vec::new(),
+            hidden: Vec::new(),
             rows: t.rows.upper(t.upper.is_empty()),
             ..(*t).clone()
         });
@@ -1171,7 +1179,7 @@ impl canvas::Program<Message> for Marks {
                         }
                         None => {
                             let cut = self.block_at(p.x, bounds)?;
-                            *drag = if self.track == 0 { Drag::Move { cut, x0: p.x, moved: false, to: cut } } else { Drag::UpperMove { cut, x0: p.x, at: self.blocks[cut].from, per_px } };
+                            *drag = if self.track == 0 { Drag::Move { cut, x0: p.x, moved: false, to: cut, x: p.x, y: p.y } } else { Drag::UpperMove { cut, x0: p.x, at: self.blocks[cut].from, per_px, y: p.y } };
                             cut
                         }
                     };
@@ -1229,14 +1237,16 @@ impl canvas::Program<Message> for Marks {
                         Message::Effect(super::effects::EffectMsg::KeyMove((self.track, *cut), *key, c.start + edit_t - c.from))
                     }
                     Drag::Trim { cut, start, x0, from, per_px } => Message::Trim((self.track, *cut), *start, *from + (x - *x0) as f64 * *per_px),
-                    Drag::UpperMove { cut, x0, at, per_px } => {
+                    Drag::UpperMove { cut, x0, at, per_px, y } => {
+                        *y = position.y - bounds.y;
                         let at = *at + (x - *x0) as f64 * *per_px;
                         let len = self.blocks[*cut].len;
                         Message::UpperMove(*cut, at + self.upper_snap(*cut, &[at, at + len], *per_px), state.shift)
                     }
                     Drag::OutCrossfade { cut, x0, from, per_px } => Message::OutCrossfade(*cut, *from + (*x0 - x) as f64 * *per_px),
-                    Drag::Move { x0, moved, to, .. } => {
-                        *moved |= (x - *x0).abs() > DRAG_FROM;
+                    Drag::Move { x0, moved, to, x: last, y, .. } => {
+                        (*last, *y) = (x, position.y - bounds.y);
+                        *moved |= (x - *x0).abs() > DRAG_FROM || *y < 0.0;
                         *to = self.drop_at(x, bounds);
                         return Some(canvas::Action::request_redraw().and_capture());
                     }
@@ -1265,7 +1275,16 @@ impl canvas::Program<Message> for Marks {
             }
             Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => match std::mem::take(drag) {
                 Drag::None => None,
+                // Over the track above: up onto it, as far along as dragged.
+                Drag::Move { cut, moved: true, x0, x, y, .. } if y < 0.0 && cut < self.blocks.len() => {
+                    let at = self.blocks[cut].from + (x - x0) as f64 * self.span / Timeline::width(bounds) as f64;
+                    Some(canvas::Action::publish(Message::ToTrack((0, cut), at.max(0.0))).and_capture())
+                }
                 Drag::Move { cut, moved: true, to, .. } => Some(canvas::Action::publish(Message::MoveCut(cut, to)).and_capture()),
+                // Over the main track below: down into it, where it now is.
+                Drag::UpperMove { cut, y, .. } if y > bounds.height && cut < self.blocks.len() => {
+                    Some(canvas::Action::publish(Message::ToTrack((1, cut), self.blocks[cut].from)).and_capture())
+                }
                 Drag::Move { .. } | Drag::Scroll { .. } => Some(canvas::Action::request_redraw().and_capture()),
                 Drag::Playhead
                 | Drag::Key { .. }
@@ -1334,6 +1353,27 @@ impl canvas::Program<Message> for Marks {
             frame.fill(&Path::rectangle(Point::new(l, 0.0), Size::new(r - l, self.rows.cuts)), iced::Color::from_rgba(0.0, 0.0, 0.0, 0.35));
             frame.stroke(&transition_mark(transition, l, r, self.rows.cuts), Stroke::default().with_width(1.5).with_color(iced::Color::from_rgba(1.0, 1.0, 1.0, 0.85)));
         }
+        // Hidden by the upper track: veiled and hatched over the cut row.
+        for &(from, to) in &self.hidden {
+            let (l, r) = (self.x(from, bounds), self.x(to, bounds));
+            if r - l < 1.0 {
+                continue;
+            }
+            frame.fill(&Path::rectangle(Point::new(l, 0.0), Size::new(r - l, self.rows.cuts)), iced::Color::from_rgba(0.0, 0.0, 0.0, 0.6));
+            let h = self.rows.cuts;
+            let hatch = Path::new(|b| {
+                let mut x = l - h;
+                while x < r {
+                    // A line from (x, h) up to (x + h, 0), kept within l..r.
+                    let (x0, y0) = if x < l { (l, h - (l - x)) } else { (x, h) };
+                    let (x1, y1) = if x + h > r { (r, h - (r - x)) } else { (x + h, 0.0) };
+                    b.move_to(Point::new(x0, y0));
+                    b.line_to(Point::new(x1, y1));
+                    x += 8.0;
+                }
+            });
+            frame.stroke(&hatch, Stroke::default().with_width(1.0).with_color(iced::Color::from_rgba(1.0, 1.0, 1.0, 0.12)));
+        }
         // The upper track's name, faintly, where it has room.
         if self.track == 1 {
             let x = self.x(0.0, bounds).max(PICK) + 8.0;
@@ -1348,7 +1388,9 @@ impl canvas::Program<Message> for Marks {
                 });
             }
         }
-        if let Drag::Move { moved: true, to, .. } = drag {
+        if let Drag::Move { moved: true, to, y, .. } = drag
+            && *y >= 0.0
+        {
             let t = self.blocks.get(*to).map_or(self.duration, |c| c.from);
             let x = self.x(t, bounds);
             frame.fill(&Path::rectangle(Point::new(x - 1.5, 0.0), Size::new(3.0, self.rows.cuts)), palette.primary.strong.color);

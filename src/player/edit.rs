@@ -162,6 +162,58 @@ impl Edit {
         true
     }
 
+    /// Moves main cut `i` up to the upper track, where it was on the edit
+    /// (or the nearest place it fits there), taking its keyframes, effects
+    /// and sound with it: the cuts after it close the gap. It goes in as it
+    /// came in from the cut before and out as the cut after came in from
+    /// it. Never the main track's last cut, nor where the upper track has
+    /// no room for it before the (shorter) main track ends: past it nothing
+    /// plays. Its index on the upper track.
+    pub fn move_up(&mut self, i: usize) -> Option<usize> {
+        if i >= self.cuts.len() || self.cuts.len() < 2 {
+            return None;
+        }
+        let at = self.start_of((0, i));
+        let main = self.cuts.clone();
+        let mut cut = self.cuts.remove(i);
+        if let Some(next) = self.cuts.get(i) {
+            (cut.out_crossfade, cut.out_transition) = (next.crossfade, next.transition);
+        }
+        crate::project::settle_crossfades(&mut self.cuts);
+        let mut spans = self.upper_spans();
+        spans.clips.push(MusicClip { input: cut.input.clone(), at, start: cut.start, end: cut.end, fade_in: 0.0, fade_out: 0.0 });
+        let Some(at) = spans.place_before(spans.clips.len() - 1, at, self.duration() - MIN_CUT) else {
+            self.cuts = main;
+            return None;
+        };
+        cut.at = Some(at);
+        cut.track = 1;
+        self.upper.push(cut);
+        self.reflow();
+        Some(self.upper.len() - 1)
+    }
+
+    /// Moves upper cut `k` down into the main track, between the main cuts
+    /// whose meeting is nearest edit time `at`, pushing the ones after it
+    /// on. Its way in stays as its crossfade from the cut before; the main
+    /// track has no ways out, so that goes. Its index on the main track.
+    pub fn move_down(&mut self, k: usize, at: f64) -> Option<usize> {
+        if k >= self.upper.len() {
+            return None;
+        }
+        let mut cut = self.upper.remove(k);
+        let meetings = crate::project::offsets(&self.cuts).into_iter().chain([self.duration()]);
+        let i = meetings.enumerate().min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs())).map_or(0, |(i, _)| i);
+        cut.at = None;
+        cut.track = 0;
+        cut.out_crossfade = 0.0;
+        cut.out_transition = Default::default();
+        self.cuts.insert(i, cut);
+        crate::project::settle_crossfades(&mut self.cuts);
+        self.reflow();
+        Some(i)
+    }
+
     /// Sets upper cut `k`'s transition in (`out` false) or out, in seconds.
     pub fn set_upper_crossfade(&mut self, k: usize, out: bool, seconds: f64) {
         let Some(c) = self.upper.get_mut(k) else { return };
@@ -171,11 +223,13 @@ impl Edit {
         self.reflow();
     }
 
-    /// The timeline's length: the video's, or the music's while it runs on
-    /// beyond it (the frame still to fill). The export ends with the video.
+    /// The timeline's length: the video's, or the music's, an overlay's or
+    /// an upper cut's while it runs on beyond it (the frame still to fill;
+    /// an upper cut is cut off there). The export ends with the video.
     pub fn frame(&self) -> f64 {
         let overlays = self.lanes().flat_map(|l| &l.items).map(Item::ends).fold(0.0, f64::max);
-        self.duration().max(self.music.end()).max(overlays)
+        let upper = self.upper.iter().map(|c| c.at.unwrap_or(0.0) + c.len()).fold(0.0, f64::max);
+        self.duration().max(self.music.end()).max(overlays).max(upper)
     }
 
     /// Where played piece `i` starts on the timeline (the edit's end for
@@ -474,5 +528,34 @@ mod tests {
         assert!(e.undo());
         assert_eq!(e.upper.len(), 2);
         assert_eq!(e.source.len(), e.play.len());
+    }
+
+    #[test]
+    fn cuts_move_between_the_tracks() {
+        let mut e = Edit::default();
+        let main = vec![cut("a", 0.0, 4.0), cut("b", 0.0, 3.0), Cut { crossfade: 1.0, ..cut("c", 0.0, 5.0) }];
+        e.replace(main, Vec::new(), Default::default(), Default::default(), Default::default(), Vec::new(), Vec::new());
+        // b goes up where it played, 4 s in, taking c's way in as its way
+        // out; c closes the gap, now coming in from a.
+        assert_eq!(e.move_up(1), Some(0));
+        assert_eq!((e.cuts.len(), e.duration()), (2, 8.0));
+        assert_eq!((e.upper[0].at, e.upper[0].track, e.upper[0].out_crossfade), (Some(4.0), 1, 1.0));
+        assert_eq!(e.cuts[1].input, PathBuf::from("c"));
+        // And back down at the meeting nearest 3.5 s: between a and c.
+        assert_eq!(e.move_down(0, 3.5), Some(1));
+        assert!(e.upper.is_empty());
+        assert_eq!((e.cuts[1].input.clone(), e.cuts[1].at, e.cuts[1].track, e.cuts[1].out_crossfade), (PathBuf::from("b"), None, 0, 0.0));
+        assert_eq!(e.source, [(0, 0), (0, 1), (0, 2)]);
+        // Dropped past the end it goes last; the main track's last cut stays.
+        e.move_up(0);
+        e.move_up(0);
+        assert_eq!(e.move_up(0), None);
+        assert_eq!(e.move_down(0, 99.0), Some(1));
+        assert_eq!(e.cuts.len(), 2);
+        // No room on the upper track before the main track ends: it stays.
+        let mut e = Edit::default();
+        e.replace(vec![cut("a", 0.0, 4.0), cut("b", 0.0, 6.0), cut("c", 0.0, 4.0)], vec![Cut { at: Some(3.0), ..cut("u", 0.0, 5.0) }], Default::default(), Default::default(), Default::default(), Vec::new(), Vec::new());
+        assert_eq!(e.move_up(1), None);
+        assert_eq!((e.cuts.len(), e.upper.len(), e.duration()), (3, 1, 14.0));
     }
 }

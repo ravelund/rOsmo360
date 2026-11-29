@@ -452,6 +452,10 @@ enum Message {
     UpperMove(usize, f64, bool),
     /// Move cut `.0` to position `.1`.
     MoveCut(usize, usize),
+    /// Move cut `.0` to the other video track: a main cut up to edit time
+    /// `.1` on the track above, an upper one down into the main track at
+    /// the cut change nearest `.1`.
+    ToTrack(CutRef, f64),
     /// Split the cut at the playhead.
     Split,
     /// Cut `i`'s crossfade from the cut before (an upper cut's way in over
@@ -563,6 +567,9 @@ struct App {
     /// one playing, with the cut it was made for: its clip and in point, so
     /// one made stale by an edit is never used.
     preroll: Option<(usize, PathBuf, f64, Playback)>,
+    /// With it, the see-through piece that starts with that cut, to play
+    /// over it from its first frame.
+    preroll_over: Option<(usize, PathBuf, f64, Playback)>,
     /// Clips loaded since the queue was last empty, and how far the one
     /// loading now has got (an f64's bits, set from its loading thread):
     /// together with the queue, a project's loading progress.
@@ -730,6 +737,7 @@ impl App {
             loaded: 0,
             loading_part: Arc::default(),
             preroll: None,
+            preroll_over: None,
             project: None,
             saved_version: 0,
             saved_aspect: Aspect::Free,
@@ -2305,6 +2313,30 @@ impl App {
                     self.selected = Some((0, at(from)));
                 }
             }
+            Message::ToTrack(r, at) => {
+                let can = match r {
+                    (0, i) => i < self.edit.cuts.len() && self.edit.cuts.len() > 1,
+                    (_, k) => k < self.edit.upper.len(),
+                };
+                // A drag on the upper track has its undo step already.
+                let dragged = std::mem::take(&mut self.dragging);
+                if can {
+                    if !dragged {
+                        self.edit.checkpoint();
+                    }
+                    let now = self.position();
+                    let to = match r {
+                        (0, i) => self.edit.move_up(i).map(|k| (1, k)),
+                        (_, k) => self.edit.move_down(k, at).map(|i| (0, i)),
+                    };
+                    if to.is_none() {
+                        self.error = Some("No room on Video 2 for that cut before the edit ends".to_owned());
+                    }
+                    self.after_edit(now);
+                    self.selected = to;
+                }
+                self.with_playback(Playback::scrub_end);
+            }
             Message::Crossfade(r, seconds) => {
                 let at = self.position();
                 self.begin_drag();
@@ -2842,9 +2874,13 @@ impl App {
         let (mut camera, mut part) = (self.camera(), Part::default());
         if let (Some(_), Some(now)) = (&incoming, self.transition_now()) {
             let mine = !now.partner_in as usize;
-            part = now.transition.parts(now.p)[mine];
+            part = now.parts[mine];
             if let Some(spin) = now.transition.spin(now.p, now.seconds) {
                 camera = camera.spun(spin[mine].0, spin[mine].1);
+            }
+            // See-through, its opacity is in its layer.
+            if now.over && mine == 1 {
+                camera.grade.opacity = 1.0;
             }
         }
         Some(Sphere {
@@ -2867,7 +2903,10 @@ impl App {
         // frame it; not with the Transitions panel open, where the cut is
         // selected to set its transition and scrubbing through it is how
         // that's judged.
-        if !self.transitions_open && self.selected == Some(self.here()) && self.clip.as_ref().is_some_and(|c| !c.playback.playing) {
+        // A see-through cut is always over what's beneath it: that's what
+        // its opacity is set by.
+        let see_through = self.edit.play.get(self.current).is_some_and(|c| c.over.is_some());
+        if !self.transitions_open && !see_through && self.selected == Some(self.here()) && self.clip.as_ref().is_some_and(|c| !c.playback.playing) {
             return None;
         }
         let (i, inc) = self.partner.as_ref()?;
@@ -2884,8 +2923,11 @@ impl App {
         let camera = Camera { grade: self.grade(*i, t), lut: self.edit.play.get(*i).and_then(|c| c.lut_applied), ..camera };
         let now = self.transition_now()?;
         let theirs = now.partner_in as usize;
-        let camera = now.transition.spin(now.p, now.seconds).map_or(camera, |spin| camera.spun(spin[theirs].0, spin[theirs].1));
-        Some(gpu::Incoming { rig: p.media.rig.clone(), shown, camera, rig_from_view: p.rig_from_view(self.rolling_shutter), part: now.transition.parts(now.p)[theirs], under: !now.partner_in })
+        let mut camera = now.transition.spin(now.p, now.seconds).map_or(camera, |spin| camera.spun(spin[theirs].0, spin[theirs].1));
+        if now.over && theirs == 1 {
+            camera.grade.opacity = 1.0;
+        }
+        Some(gpu::Incoming { rig: p.media.rig.clone(), shown, camera, rig_from_view: p.rig_from_view(self.rolling_shutter), part: now.parts[theirs], under: !now.partner_in })
     }
 
     /// Where playback is in a transition between the current cut and its
@@ -2893,12 +2935,19 @@ impl App {
     fn transition_now(&self) -> Option<Now> {
         let (cut, t) = self.clip_now()?;
         let (j, _) = self.partner.as_ref()?;
+        // A see-through piece's own transitions are within its layers, and
+        // none of them a spin.
+        let now = |incoming: &Cut, p: f64, partner_in: bool| {
+            let over = incoming.over.is_some();
+            let transition = if over { Transition::default() } else { incoming.transition };
+            Now { transition, p, seconds: incoming.crossfade, partner_in, parts: incoming.layers(p), over }
+        };
         if *j == self.current + 1 {
             let next = self.edit.play.get(*j)?;
             let from = self.edit.crossfade_from(self.current)?;
-            (t >= from && t < cut.end).then(|| Now { transition: next.transition, p: (t - from) / (cut.end - from), seconds: next.crossfade, partner_in: true })
+            (t >= from && t < cut.end).then(|| now(next, (t - from) / (cut.end - from), true))
         } else {
-            (*j + 1 == self.current && t < cut.start + cut.crossfade).then(|| Now { transition: cut.transition, p: (t - cut.start) / cut.crossfade, seconds: cut.crossfade, partner_in: false })
+            (*j + 1 == self.current && t < cut.start + cut.crossfade).then(|| now(cut, (t - cut.start) / cut.crossfade, false))
         }
     }
 
@@ -2918,11 +2967,12 @@ impl App {
     fn crossfade_shares(&self) -> Option<(f64, f64)> {
         let (cut, t) = self.clip_now()?;
         let (j, _) = self.partner.as_ref()?;
+        // A see-through piece's sound is in for all of it, but its fades.
         let incoming = if *j == self.current + 1 {
             let from = self.edit.crossfade_from(self.current)?;
-            (t >= from && t < cut.end).then(|| (t - from) / (cut.end - from))?
+            (t >= from && t < cut.end).then(|| self.edit.play[*j].heard((t - from) / (cut.end - from)))?
         } else {
-            (*j + 1 == self.current && t < cut.start + cut.crossfade).then(|| (t - cut.start) / cut.crossfade)?
+            (*j + 1 == self.current && t < cut.start + cut.crossfade).then(|| cut.heard((t - cut.start) / cut.crossfade))?
         };
         Some(if *j == self.current + 1 { (1.0 - incoming, incoming) } else { (incoming, 1.0 - incoming) })
     }
@@ -3228,37 +3278,61 @@ impl App {
         // still moves on.
         if !p.playing && !p.ended {
             self.preroll = None;
+            self.preroll_over = None;
             return;
         }
+        let frame = 1.5 / p.media.fps;
         let next = self.current + 1;
         let next_cut = self.edit.play.get(next);
         let loaded = |input: &PathBuf| self.library.iter().find(|m| &m.input == input);
+        // A see-through piece playing over this one ends with it: what
+        // comes after the two is the cut to change to.
+        let beside = next_cut.is_some_and(|n| n.over.is_some()) && self.partner.as_ref().is_some_and(|(i, _)| *i == next);
+        let ahead = if beside { next + 1 } else { next };
+        let ahead_cut = self.edit.play.get(ahead);
         // A next cut that starts where this one ends in the same clip (after
-        // a split) just plays on: no seek, nothing to prime.
-        let carries_on = next_cut.is_some_and(|n| n.input == cut.input && (n.start - cut.end).abs() < 1.5 / p.media.fps && n.crossfade == 0.0);
+        // a split, or a see-through cut over it) just plays on: no seek,
+        // nothing to prime.
+        let carries_on = ahead_cut.is_some_and(|n| n.input == cut.input && (n.start - cut.end).abs() < frame && n.crossfade == 0.0);
         // Where the next cut comes in: this one's end, or before it by the
         // crossfade.
-        let change = self.edit.crossfade_from(self.current).unwrap_or(cut.end);
+        let change = if beside { cut.end } else { self.edit.crossfade_from(self.current).unwrap_or(cut.end) };
+        let ready = |n: &Cut, media: &Media| {
+            let mut media = media.clone();
+            media.osv_size = self.opts.osv_size;
+            media.stab.set_mode(n.stabilize.unwrap_or(self.opts.stabilize));
+            media
+        };
         // In the last `PREROLL` seconds, ready the next cut so the change is
         // instant.
         if p.now() >= change - PREROLL
             && !carries_on
-            && self.partner.as_ref().is_none_or(|(i, _)| *i != next)
-            && let Some(n) = next_cut
-            && self.preroll.as_ref().is_none_or(|(i, input, start, _)| (*i, input, *start) != (next, &n.input, n.start))
+            && self.partner.as_ref().is_none_or(|(i, _)| *i != ahead)
+            && let Some(n) = ahead_cut
+            && self.preroll.as_ref().is_none_or(|(i, input, start, _)| (*i, input, *start) != (ahead, &n.input, n.start))
             && let Some(media) = loaded(&n.input)
         {
-            let mut media = media.clone();
-            media.osv_size = self.opts.osv_size;
-            media.stab.set_mode(n.stabilize.unwrap_or(self.opts.stabilize));
-            let primed = Playback::primed(media, n.start, volume, self.full_on_pause);
-            self.preroll = Some((next, n.input.clone(), n.start, primed));
+            let primed = Playback::primed(ready(n, media), n.start, volume, self.full_on_pause);
+            self.preroll = Some((ahead, n.input.clone(), n.start, primed));
+        }
+        // And a see-through piece that starts with that cut, unless it's
+        // the one playing now, going on over it.
+        if p.now() >= cut.end - PREROLL
+            && let (Some(a), Some(o)) = (ahead_cut, self.edit.play.get(ahead + 1))
+            && o.over.is_some()
+            && o.crossfade >= a.len() - frame
+            && !(beside && next_cut.is_some_and(|n| n.input == o.input && (o.start - n.end).abs() < frame))
+            && self.preroll_over.as_ref().is_none_or(|(i, input, start, _)| (*i, input, *start) != (ahead + 1, &o.input, o.start))
+            && let Some(media) = loaded(&o.input)
+        {
+            let primed = Playback::primed(ready(o, media), o.start, 0.0, self.full_on_pause);
+            self.preroll_over = Some((ahead + 1, o.input.clone(), o.start, primed));
         }
         // Its sound starts a device latency early, so it's heard from the
         // moment this cut's ends (that latency is otherwise a gap, and the
         // picture waits through it to stay in sync).
         if let Some((i, input, at, primed)) = &mut self.preroll
-            && next_cut.is_some_and(|n| (*i, &*input, *at) == (next, &n.input, n.start))
+            && ahead_cut.is_some_and(|n| (*i, &*input, *at) == (ahead, &n.input, n.start))
             && primed.sound_lead().is_some_and(|lead| p.now() >= change - lead)
         {
             primed.start_sound();
@@ -3279,23 +3353,27 @@ impl App {
         if p.now() < cut.end && !p.ended {
             return;
         }
-        match next_cut {
+        match ahead_cut {
             None if p.playing => c.playback.pause(),
             None => {}
             // Its clip is still loading: wait at the out point.
             Some(n) if loaded(&n.input).is_none() => {
                 if p.playing {
                     c.playback.pause();
-                    self.save_status = Some(format!("Cut {} is still loading", next + 1));
+                    self.save_status = Some(format!("Cut {} is still loading", ahead + 1));
                 }
             }
+            // The see-through piece over this one ends here too, unless it
+            // plays on over the next (`begin_over`).
             Some(_) if carries_on && !p.ended => {
-                self.current = next;
-                let mode = self.edit.play[next].stabilize.unwrap_or(self.opts.stabilize);
+                let over = if beside { self.partner.take() } else { None };
+                self.current = ahead;
+                let mode = self.edit.play[ahead].stabilize.unwrap_or(self.opts.stabilize);
                 self.with_playback(|p| p.media.stab.set_mode(mode));
+                self.begin_over(over);
             }
             // Out of a crossfade: the cut that came in plays on.
-            Some(_) if self.partner.as_ref().is_some_and(|(i, _)| *i == next) => {
+            Some(_) if !beside && self.partner.as_ref().is_some_and(|(i, _)| *i == next) => {
                 let (_, mut incoming) = self.partner.take().unwrap();
                 if incoming.playback.go_at.is_some() {
                     incoming.playback.go();
@@ -3303,22 +3381,50 @@ impl App {
                 self.clip = Some(incoming);
                 self.current = next;
                 self.preroll = None;
+                self.begin_over(None);
             }
             Some(n) => {
                 let start = n.start;
+                let over = if beside { self.partner.take() } else { None };
                 match self.preroll.take() {
-                    Some((i, input, at, mut primed)) if (i, &input, at) == (next, &n.input, n.start) => {
+                    Some((i, input, at, mut primed)) if (i, &input, at) == (ahead, &n.input, n.start) => {
                         // The last frame stays up until the primed one's first.
                         if self.held.is_none() {
                             self.held = self.sphere();
                         }
                         primed.go();
                         self.clip = Some(Clip { playback: primed, shown: None });
-                        self.current = next;
+                        self.current = ahead;
                     }
-                    _ => self.goto(next, start, true),
+                    _ => self.goto(ahead, start, true),
                 }
+                self.begin_over(over);
             }
+        }
+    }
+
+    /// After playing on into another cut: the see-through piece that starts
+    /// with it, if one does, plays over it from its first frame. That's the
+    /// piece that played over the cut before (`over`) where it goes on in
+    /// its clip, else the one `tick` readied; with neither,
+    /// `follow_crossfade` starts one, a moment late.
+    fn begin_over(&mut self, over: Option<(usize, Clip)>) {
+        let i = self.current + 1;
+        let primed = self.preroll_over.take();
+        let (Some(cut), Some(n)) = (self.edit.play.get(self.current), self.edit.play.get(i)) else { return };
+        let Some(frame) = self.clip.as_ref().map(|c| 1.5 / c.playback.media.fps) else { return };
+        if n.over.is_none() || n.crossfade < cut.len() - frame {
+            return;
+        }
+        if let Some((j, clip)) = over
+            && self.edit.play.get(j).is_some_and(|before| before.input == n.input && (n.start - before.end).abs() < frame)
+        {
+            self.partner = Some((i, clip));
+        } else if let Some((j, input, at, mut playback)) = primed
+            && (j, &input, at) == (i, &n.input, n.start)
+        {
+            playback.go();
+            self.partner = Some((i, Clip { playback, shown: None }));
         }
     }
 
@@ -3396,6 +3502,12 @@ impl App {
                 "e" | "E" if mods.command() => return self.update(Message::ExportPanel),
                 "," if mods.command() => return self.update(Message::SettingsPanel),
                 "c" | "C" => return self.update(Message::Split),
+                "v" | "V" => {
+                    if let Some(r) = self.selected.or(self.clip.as_ref().map(|_| self.here())) {
+                        let at = self.edit.start_of(r);
+                        return self.update(Message::ToTrack(r, at));
+                    }
+                }
                 "q" | "Q" => self.free_look().roll -= step,
                 "e" | "E" => self.free_look().roll += step,
                 "=" | "+" if mods.command() => return self.update(Message::TimelineZoom(1.5, None)),
@@ -3774,6 +3886,7 @@ impl App {
             texts: self.overlay_blocks(crate::overlay::Track::Text),
             selected_overlay: self.selected_overlay,
             rows: timeline::Rows::new(self.split),
+            hidden: self.edit.under.iter().map(|u| (u.at, u.at + u.len)).collect(),
         }
         .view();
         // With a song selected, C splits that instead.
@@ -3783,6 +3896,12 @@ impl App {
             Some(c) => self.position() > c.at + edit::MIN_CUT && self.position() < c.ends() - edit::MIN_CUT,
             None => self.edit.play.get(self.current).is_some_and(|c| p.target() > c.start + edit::MIN_CUT && p.target() < c.end - edit::MIN_CUT),
         };
+        // The cut that V would move to the other track, and where to.
+        let to_track = self.selected.filter(|&r| match r {
+            (0, i) => i < self.edit.cuts.len() && self.edit.cuts.len() > 1,
+            (_, k) => k < self.edit.upper.len(),
+        });
+        let to_track = to_track.map(|r| (r, self.edit.start_of(r)));
         let transport = row![
             tip(
                 icon_button(if p.playing { PAUSE } else { PLAY }, Some(Message::Toggle)),
@@ -3837,6 +3956,14 @@ impl App {
                 tooltip::Position::Top,
             ),
             tip(icon_button(SPLIT, can_split.then_some(Message::Split)), text(if music.is_some() { "Split the selected music at the playhead (C)" } else { "Split the cut at the playhead (C)" }), tooltip::Position::Top),
+            tip(
+                icon_button(TO_TRACK, to_track.map(|(r, at)| Message::ToTrack(r, at))),
+                text(match to_track {
+                    Some(((1, _), _)) => "Move the selected cut down into Video 1, the main track (V)",
+                    _ => "Move the selected cut up to Video 2, the main track closing the gap (V)",
+                }),
+                tooltip::Position::Top,
+            ),
             tip(
                 icon_button(DELETE_CUT, (self.selected.is_some() || music.is_some() || point || self.selected_overlay.is_some()).then_some(Message::DeleteCut)),
                 text(if point {
@@ -3909,6 +4036,7 @@ const EFFECTS: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 /// Two strips crossing: one picture dissolving into the next.
 const CROSSFADE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="12" height="12" rx="2"/><rect x="10" y="6" width="12" height="12" rx="2" stroke-dasharray="2 2"/></svg>"#;
 const SPLIT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>"#;
+const TO_TRACK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4M7 20V4M21 8l-4-4-4 4M17 4v16"/></svg>"#;
 const DELETE_CUT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>"#;
 const UNDO: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>"#;
 /// The next cut is primed this many seconds before the playing one ends:
@@ -4144,12 +4272,16 @@ fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> impl F
 }
 
 /// Where playback is in a transition: which, how far through (0..1), how
-/// long it is, and whether the partner is the cut coming in.
+/// long it is, and whether the partner is the cut coming in; the two cuts'
+/// layers there (`Cut::layers`), and whether the cut coming in is a
+/// see-through piece, its opacity in its layer.
 struct Now {
     transition: Transition,
     p: f64,
     seconds: f64,
     partner_in: bool,
+    parts: [Part; 2],
+    over: bool,
 }
 
 /// The 360 view widget: draws the shader primitive and turns drags and the

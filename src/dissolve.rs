@@ -10,11 +10,14 @@
 
 use crate::ffmpeg::FrameSink;
 use crate::stitch::Frame;
-use crate::transition::Transition;
+use crate::transition::Part;
 use anyhow::{Context, Result};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
+
+/// A cut's layers through its overlap with the cut before (`Cut::layers`).
+pub type Layers<'a> = Box<dyn Fn(f64) -> [Part; 2] + 'a>;
 
 pub struct Dissolve<'a> {
     out: &'a mut dyn FrameSink,
@@ -26,7 +29,7 @@ pub struct Dissolve<'a> {
     head: usize,
     tail: usize,
     /// How its head comes in over the held tail.
-    transition: Transition,
+    layers: Layers<'a>,
     held: Option<BufReader<File>>,
     holding: Option<BufWriter<File>>,
     /// The two files, swapped at each cut: one read, one written.
@@ -42,14 +45,14 @@ impl<'a> Dissolve<'a> {
         hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
         let key = hasher.finish();
         let file = |k| std::env::temp_dir().join(format!("rosmo360-dissolve-{}-{key:016x}-{k}.rgb", std::process::id()));
-        Dissolve { out, n: 0, frames: 0, head: 0, tail: 0, transition: Transition::default(), held: None, holding: None, files: [file(0), file(1)] }
+        Dissolve { out, n: 0, frames: 0, head: 0, tail: 0, layers: Box::new(|_| [Part::default(); 2]), held: None, holding: None, files: [file(0), file(1)] }
     }
 
     /// Starts the next cut of `frames` frames, whose first `head` cross the
-    /// last cut's held tail by `transition` and whose last `tail` cross the
-    /// next cut.
-    pub fn cut(&mut self, frames: usize, head: usize, tail: usize, transition: Transition) -> Result<()> {
-        self.transition = transition;
+    /// last cut's held tail by `layers` and whose last `tail` cross the
+    /// next cut. A see-through piece is all head.
+    pub fn cut(&mut self, frames: usize, head: usize, tail: usize, layers: Layers<'a>) -> Result<()> {
+        self.layers = layers;
         self.held = None;
         if let Some(mut w) = self.holding.take() {
             w.flush()?;
@@ -85,7 +88,7 @@ impl FrameSink for Dissolve<'_> {
             r.read_exact(&mut before).context("reading the crossfade's held frames")?;
             // By frame centres: the first frame already a little in.
             let before = Frame { rgb: before, ..*frame };
-            let rgb = self.transition.mix((n as f64 + 0.5) / self.head as f64, &before, frame);
+            let rgb = crate::transition::mix((self.layers)((n as f64 + 0.5) / self.head as f64), &before, frame);
             return self.out.write(&Frame { width: frame.width, height: frame.height, rgb, deep: frame.deep });
         }
         self.out.write(frame)

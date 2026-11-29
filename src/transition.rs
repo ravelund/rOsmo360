@@ -235,6 +235,35 @@ impl Transition {
         [out, inc]
     }
 
+    /// A see-through cut going out over what plays on beneath it, `p` of
+    /// the way: that picture's layer and, over it, the leaving cut's. The
+    /// styles as `parts` has them with the picture beneath whole and in
+    /// place all along: the leaving cut fades, dips, is wiped away or moves
+    /// out (a slide as a push does). A spin is a dissolve here.
+    pub fn leaving(self, p: f64) -> [Part; 2] {
+        let p = p.clamp(0.0, 1.0);
+        let (mut under, mut top) = (Part::default(), Part::default());
+        let d = self.direction.step();
+        let e = smoothstep(0.0, 1.0, p);
+        match self.style {
+            Style::Dissolve | Style::Spin => top.alpha = 1.0 - p,
+            Style::DipBlack | Style::DipWhite => {
+                let colour = if self.style == Style::DipWhite { [1.0; 3] } else { [0.0; 3] };
+                (under.colour, top.colour) = (colour, colour);
+                top.dip = (2.0 * p).min(1.0);
+                under.dip = (2.0 * (1.0 - p)).min(1.0);
+                top.alpha = (p < 0.5) as u8 as f64;
+            }
+            Style::Wipe => {
+                // `parts`' line, the leaving cut on its other side.
+                let c0 = if d[0] + d[1] < 0.0 { 1.0 } else { 0.0 };
+                top.wipe = Some([-d[0], -d[1], -c0, SOFT - p * (1.0 + 2.0 * SOFT)]);
+            }
+            Style::Slide | Style::Push => top.offset = [e * d[0], e * d[1]],
+        }
+        [under, top]
+    }
+
     /// A spin's turn of the outgoing and the incoming cut's camera `p` of
     /// the way through a transition `seconds` long: each a yaw (radians)
     /// and the yaw its shutter smears over. The outgoing camera swings
@@ -255,44 +284,49 @@ impl Transition {
     /// and the incoming cut's `b` (alike in size and depth), as the
     /// player's shader layers them.
     pub fn mix(self, p: f64, a: &Frame, b: &Frame) -> Vec<u8> {
-        let [out, inc] = self.parts(p);
-        let (w, h) = (a.width, a.height);
-        let bytes = if a.deep { 2 } else { 1 };
-        let max = if a.deep { 65535.0 } else { 255.0 };
-        // Moved by whole pixels, as the shader rounds its offsets.
-        let shift = |part: &Part| [(part.offset[0] * w as f64).round() as isize, (part.offset[1] * h as f64).round() as isize];
-        let (so, si) = (shift(&out), shift(&inc));
-        let at = |f: &Frame, part: &Part, s: [isize; 2], x: usize, y: usize| -> Option<[f64; 3]> {
-            let (sx, sy) = (x as isize - s[0], y as isize - s[1]);
-            if sx < 0 || sy < 0 || sx >= w as isize || sy >= h as isize {
-                return None;
-            }
-            let i = (sy as usize * w + sx as usize) * 3 * bytes;
-            let px = |c: usize| if f.deep { u16::from_le_bytes([f.rgb[i + 2 * c], f.rgb[i + 2 * c + 1]]) as f64 } else { f.rgb[i + c] as f64 };
-            Some([0, 1, 2].map(|c| px(c) + (part.colour[c] * max - px(c)) * part.dip))
-        };
-        let mut rgb = vec![0u8; a.rgb.len()];
-        rgb.par_chunks_mut(w * 3 * bytes).enumerate().for_each(|(y, row)| {
-            for x in 0..w {
-                let under = at(a, &out, so, x, y).unwrap_or([0.0; 3]);
-                let px = match at(b, &inc, si, x, y) {
-                    Some(over) => {
-                        let k = inc.shows((x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64);
-                        [0, 1, 2].map(|c| under[c] + (over[c] - under[c]) * k)
-                    }
-                    None => under,
-                };
-                for c in 0..3 {
-                    if a.deep {
-                        row[(x * 3 + c) * 2..(x * 3 + c) * 2 + 2].copy_from_slice(&(px[c].round() as u16).to_le_bytes());
-                    } else {
-                        row[x * 3 + c] = px[c].round() as u8;
-                    }
+        mix(self.parts(p), a, b)
+    }
+}
+
+/// Frame `a` under frame `b` (alike in size and depth), each as its layer
+/// says, as the player's shader layers them.
+pub fn mix([out, inc]: [Part; 2], a: &Frame, b: &Frame) -> Vec<u8> {
+    let (w, h) = (a.width, a.height);
+    let bytes = if a.deep { 2 } else { 1 };
+    let max = if a.deep { 65535.0 } else { 255.0 };
+    // Moved by whole pixels, as the shader rounds its offsets.
+    let shift = |part: &Part| [(part.offset[0] * w as f64).round() as isize, (part.offset[1] * h as f64).round() as isize];
+    let (so, si) = (shift(&out), shift(&inc));
+    let at = |f: &Frame, part: &Part, s: [isize; 2], x: usize, y: usize| -> Option<[f64; 3]> {
+        let (sx, sy) = (x as isize - s[0], y as isize - s[1]);
+        if sx < 0 || sy < 0 || sx >= w as isize || sy >= h as isize {
+            return None;
+        }
+        let i = (sy as usize * w + sx as usize) * 3 * bytes;
+        let px = |c: usize| if f.deep { u16::from_le_bytes([f.rgb[i + 2 * c], f.rgb[i + 2 * c + 1]]) as f64 } else { f.rgb[i + c] as f64 };
+        Some([0, 1, 2].map(|c| px(c) + (part.colour[c] * max - px(c)) * part.dip))
+    };
+    let mut rgb = vec![0u8; a.rgb.len()];
+    rgb.par_chunks_mut(w * 3 * bytes).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let under = at(a, &out, so, x, y).unwrap_or([0.0; 3]);
+            let px = match at(b, &inc, si, x, y) {
+                Some(over) => {
+                    let k = inc.shows((x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64);
+                    [0, 1, 2].map(|c| under[c] + (over[c] - under[c]) * k)
+                }
+                None => under,
+            };
+            for c in 0..3 {
+                if a.deep {
+                    row[(x * 3 + c) * 2..(x * 3 + c) * 2 + 2].copy_from_slice(&(px[c].round() as u16).to_le_bytes());
+                } else {
+                    row[x * 3 + c] = px[c].round() as u8;
                 }
             }
-        });
-        rgb
-    }
+        }
+    });
+    rgb
 }
 
 #[cfg(test)]

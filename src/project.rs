@@ -13,7 +13,7 @@
 //! faded out there if it runs on.
 
 use crate::stab::Mode;
-use crate::transition::Transition;
+use crate::transition::{Part, Transition};
 use crate::view::{Aim, Aspect, Camera, Keyframes, Projection, View};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -156,14 +156,18 @@ impl Music {
     /// of their own), so one pushed into another stops edge to edge against
     /// it, and hops past it once `want` is nearer the far side.
     pub fn place(&self, i: usize, want: f64) -> f64 {
+        self.place_before(i, want, f64::INFINITY).unwrap_or(self.end())
+    }
+
+    /// The same, starting before `end`, if there's such a place.
+    pub fn place_before(&self, i: usize, want: f64, end: f64) -> Option<f64> {
         let len = self.clips[i].end - self.clips[i].start;
         let others = || self.clips.iter().enumerate().filter(move |&(j, _)| j != i).map(|(_, c)| c);
-        let free = |at: f64| at >= 0.0 && others().all(|c| at + len <= c.at + 1e-6 || at >= c.ends() - 1e-6);
+        let free = |at: f64| at >= 0.0 && at < end && others().all(|c| at + len <= c.at + 1e-6 || at >= c.ends() - 1e-6);
         std::iter::once(want.max(0.0))
             .chain(others().flat_map(|c| [c.ends(), c.at - len]))
             .filter(|&at| free(at))
             .min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs()))
-            .unwrap_or(self.end())
     }
 
     /// Whether clip `i` fits from `at` for `len` seconds. It may overlap
@@ -353,6 +357,14 @@ pub struct Cut {
     /// cut without keyframes reads the view it holds. Not saved.
     #[serde(skip)]
     pub source_end: Option<f64>,
+    /// In a flattened edit, a piece of a see-through cut on the upper
+    /// track (its opacity keyed under 1): it's drawn over the piece before,
+    /// the main track's, for its whole length (its `crossfade`), its opacity
+    /// how much of it shows (`layers`). The value is the seconds it takes
+    /// to come in, by its `transition`; `out_crossfade` and
+    /// `out_transition` are how it goes. Not saved.
+    #[serde(skip)]
+    pub over: Option<f64>,
     /// Its clip is an ordinary video (framed by cropping, not a 360 view):
     /// found when the clip is opened, not saved.
     #[serde(skip)]
@@ -375,6 +387,43 @@ impl Cut {
 
     pub fn len(&self) -> f64 {
         self.end - self.start
+    }
+}
+
+impl Cut {
+    /// The two layers of this cut's overlap with the cut before, `p` of the
+    /// way through: that cut's and, over it, this one's. A transition's;
+    /// or for a see-through piece (`over`) its way in, then all of it at
+    /// its opacity there, then its way out.
+    pub fn layers(&self, p: f64) -> [Part; 2] {
+        let Some(lin) = self.over else { return self.transition.parts(p) };
+        let x = p.clamp(0.0, 1.0) * self.crossfade;
+        let out = self.out_crossfade;
+        let [under, mut top] = if x < lin {
+            self.transition.parts(x / lin)
+        } else if out > 0.0 && x > self.crossfade - out {
+            self.out_transition.leaving((x - (self.crossfade - out)) / out)
+        } else {
+            [Part::default(); 2]
+        };
+        top.alpha *= crate::grade::grade_at(&self.effects, self.start + x).opacity.clamp(0.0, 1.0);
+        [under, top]
+    }
+
+    /// How much of this cut's sound is heard `p` of the way through its
+    /// overlap with the cut before (0..1, before the equal-power curve): a
+    /// crossfade's rise, or a see-through piece's own fades.
+    pub fn heard(&self, p: f64) -> f64 {
+        let Some(lin) = self.over else { return p };
+        let x = p.clamp(0.0, 1.0) * self.crossfade;
+        let out = self.out_crossfade;
+        if x < lin {
+            x / lin
+        } else if out > 0.0 && x > self.crossfade - out {
+            (self.crossfade - x) / out
+        } else {
+            1.0
+        }
     }
 }
 
@@ -460,6 +509,13 @@ pub struct Under {
 /// that no more than two pictures are ever mixed: the transitions are
 /// shortened to stop short of the main track's cut changes and crossfades,
 /// and none where an upper cut touches another.
+///
+/// An upper cut whose opacity is keyed under 1 is see-through: the main
+/// track plays on beneath all of it, each of its pieces overlapping a
+/// main-track piece that ends where it does (`Cut::over`). Still two
+/// pictures at most, so beneath it the main track's crossfades are cuts
+/// (the later cut from where it starts), and a cut overlapping another on
+/// the upper track is never see-through: its opacity fades it to black.
 pub fn flatten(main: &[Cut], upper: &[Cut]) -> Flat {
     const E: f64 = 1e-9;
     let offs = offsets(main);
@@ -474,6 +530,8 @@ pub fn flatten(main: &[Cut], upper: &[Cut]) -> Flat {
     };
     // Each upper cut: its span and transitions, as they can be.
     let mut ups: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
+    // Those see-through: (start, end).
+    let mut through: Vec<(f64, f64)> = Vec::new();
     for (n, &k) in order.iter().enumerate() {
         let (a, b) = span(k);
         let near_before = n > 0 && span(order[n - 1]).1 > a - SOLO;
@@ -494,16 +552,28 @@ pub fn flatten(main: &[Cut], upper: &[Cut]) -> Flat {
             (lin, lout) = (lin * k, lout * k);
         }
         ups.push((k, a, b, lin, lout));
+        let alone = (n == 0 || span(order[n - 1]).1 <= a + E) && order.get(n + 1).is_none_or(|&j| span(j).0 >= b - E);
+        if alone && upper[k].effects.iter().any(|e| e.grade.opacity < 1.0) {
+            through.push((a, b));
+        }
     }
+    let is_through = |a: f64, b: f64| through.contains(&(a, b));
     // Where the upper track hides the main one.
-    let opaque: Vec<(f64, f64)> = ups.iter().map(|&(_, a, b, lin, lout)| (a + lin, b - lout)).collect();
+    let opaque: Vec<(f64, f64)> = ups.iter().filter(|u| !is_through(u.1, u.2)).map(|&(_, a, b, lin, lout)| (a + lin, b - lout)).collect();
     // (start, end, piece, source)
     let mut items: Vec<(f64, f64, Cut, (usize, usize))> = Vec::new();
     for (i, cut) in main.iter().enumerate() {
         let (s, e) = (offs[i], offs[i] + cut.len());
+        // Beneath a see-through cut the next main cut takes over where it
+        // starts (or where the see-through one does, come in mid-crossfade).
+        let mut hides = opaque.clone();
+        if let Some(&next) = offs.get(i + 1) {
+            hides.extend(through.iter().map(|&(a, b)| (next.max(a), b)).filter(|h| h.0 < h.1));
+            hides.sort_by(|x, y| x.0.total_cmp(&y.0));
+        }
         let mut from = s;
         let mut visible = Vec::new();
-        for &(o0, o1) in &opaque {
+        for &(o0, o1) in &hides {
             if o1 <= from || o0 >= e {
                 continue;
             }
@@ -515,25 +585,59 @@ pub fn flatten(main: &[Cut], upper: &[Cut]) -> Flat {
         if from < e {
             visible.push((from, e));
         }
+        // And its piece beneath one ends where that one does.
+        for &(_, b) in &through {
+            if let Some(n) = visible.iter().position(|&(p, q)| p < b - E && b < q - E) {
+                let (p, q) = visible[n];
+                visible.splice(n..=n, [(p, b), (b, q)]);
+            }
+        }
         for (p, q) in visible.into_iter().filter(|(p, q)| q - p > 1e-6) {
             let piece = Cut { start: cut.start + (p - s), end: cut.start + (q - s), track: 0, source_end: Some(cut.end), ..cut.clone() };
             items.push((p, q, piece, (0, i)));
         }
     }
-    for &(k, a, b, ..) in &ups {
+    // A spin turns the camera of a cut alone in its layer: a see-through
+    // cut dissolves instead.
+    let plain = |t: Transition| if t.style == crate::transition::Style::Spin { Transition::default() } else { t };
+    for &(k, a, b, lin, lout) in &ups {
         let piece = Cut { end: upper[k].start + (b - a), track: 1, source_end: Some(upper[k].end), ..upper[k].clone() };
-        items.push((a, b, piece, (1, k)));
+        if !is_through(a, b) {
+            items.push((a, b, piece, (1, k)));
+            continue;
+        }
+        // A piece for each main-track cut beneath it.
+        let mut edges = vec![a];
+        edges.extend(offs.iter().copied().filter(|&o| o > a + 1e-6 && o < b - 1e-6));
+        edges.push(b);
+        for w in edges.windows(2) {
+            let (p, q) = (w[0], w[1]);
+            let over = if p == a { lin.min(q - p) } else { 0.0 };
+            let out = if q == b { lout.min(q - p - over) } else { 0.0 };
+            let part = Cut {
+                start: upper[k].start + (p - a),
+                end: upper[k].start + (q - a),
+                over: Some(over),
+                out_crossfade: out,
+                transition: plain(piece.transition),
+                out_transition: plain(piece.out_transition),
+                ..piece.clone()
+            };
+            items.push((p, q, part, (1, k)));
+        }
     }
     items.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.total_cmp(&y.1)));
     // A piece left no moment of its own, or under another, goes: the one
     // after it takes over (a cut on the upper track ending in the middle of
     // a crossfade on the main one shows its later cut).
     let overlap = |items: &[(f64, f64, Cut, (usize, usize))], j: usize| if j == 0 { 0.0 } else { (items[j - 1].1 - items[j].0).max(0.0) };
+    // Not a see-through piece, which has none by design, nor the piece
+    // beneath it for its sake.
     'settle: loop {
         for j in 0..items.len() {
             let swallowed = j > 0 && items[j].1 <= items[j - 1].1 + E;
-            let crowded = items.get(j + 1).is_some_and(|next| next.0 <= items[j].0 + overlap(&items, j) + E);
-            if swallowed || crowded {
+            let crowded = items.get(j + 1).is_some_and(|next| next.2.over.is_none() && next.0 <= items[j].0 + overlap(&items, j) + E);
+            if items[j].2.over.is_none() && (swallowed || crowded) {
                 items.remove(j);
                 continue 'settle;
             }
@@ -552,7 +656,9 @@ pub fn flatten(main: &[Cut], upper: &[Cut]) -> Flat {
         if crossfade == 0.0 {
             piece.transition = Transition::default();
         }
-        piece.out_crossfade = 0.0;
+        if piece.over.is_none() {
+            piece.out_crossfade = 0.0;
+        }
         flat.cuts.push(piece);
         flat.source.push(source);
     }
@@ -993,5 +1099,54 @@ mod tests {
         // The view at the earlier cut's out point, not at its last keyframe.
         let held = p.cuts[1].keyframes.camera_at(20.0, &|_, _| None).unwrap().user;
         assert_eq!((yaw(2, 55.0), yaw(3, 75.0)), (held, held));
+    }
+
+    /// An upper cut with its opacity keyed: `opacity` at clip time `t`.
+    fn faint(mut c: Cut, keys: &[(f64, f64)]) -> Cut {
+        c.effects = keys.iter().map(|&(t, opacity)| crate::grade::EffectKey { t, grade: crate::grade::Grade { opacity, ..Default::default() }, ease: Default::default() }).collect();
+        c
+    }
+
+    #[test]
+    fn a_see_through_cut_plays_over_the_main_track() {
+        // a 0-10 and b from 10; u at 2-6, half there, 1 s in and 1 s out.
+        let main = [cut("a", 0.0, 10.0), cut("b", 0.0, 10.0)];
+        let up = [faint(over("u", 2.0, 20.0, 24.0, 1.0, 1.0), &[(20.0, 0.5)])];
+        let f = flatten(&main, &up);
+        // a runs on under all of it, its piece ending where u does.
+        assert_eq!(f.source, [(0, 0), (1, 0), (0, 0), (0, 1)]);
+        let spans: Vec<(f64, f64, f64)> = f.cuts.iter().map(|c| (c.start, c.end, c.crossfade)).collect();
+        assert_eq!(spans, [(0.0, 6.0, 0.0), (20.0, 24.0, 4.0), (6.0, 10.0, 0.0), (0.0, 10.0, 0.0)]);
+        assert_eq!(offsets(&f.cuts), [0.0, 2.0, 6.0, 10.0]);
+        assert_eq!((f.cuts[1].over, f.cuts[1].out_crossfade), (Some(1.0), 1.0));
+        // Nothing of the main track's sound is left to play beside it.
+        assert!(f.under.is_empty());
+        assert_eq!(f.upper, [Upper { cut: 0, at: 2.0, len: 4.0, fade_in: 1.0, fade_out: 1.0 }]);
+        // Its layer: coming in, half of it, going out; its sound whole between.
+        let top = |p: f64| f.cuts[1].layers(p)[1].alpha;
+        assert_eq!((top(0.125), top(0.5), top(0.875)), (0.25, 0.5, 0.25));
+        assert_eq!((f.cuts[1].heard(0.125), f.cuts[1].heard(0.5), f.cuts[1].heard(0.875)), (0.5, 1.0, 0.5));
+        // Without the opacity it hides the main track, as before.
+        let f = flatten(&main, &[over("u", 2.0, 20.0, 24.0, 1.0, 1.0)]);
+        assert!(f.cuts.iter().all(|c| c.over.is_none()));
+        assert_eq!(f.under.len(), 1);
+    }
+
+    #[test]
+    fn beneath_a_see_through_cut_the_main_track_cuts() {
+        // b crossfades in from a over 9-10; u lies over it, 8-12.
+        let main = [cut("a", 0.0, 10.0), Cut { crossfade: 1.0, ..cut("b", 0.0, 10.0) }];
+        let up = [faint(over("u", 8.0, 20.0, 24.0, 0.0, 0.0), &[(20.0, 0.5)])];
+        let f = flatten(&main, &up);
+        // a to where b starts, b from there: u in a piece over each.
+        assert_eq!(f.source, [(0, 0), (1, 0), (0, 1), (1, 0), (0, 1)]);
+        let spans: Vec<(f64, f64, f64)> = f.cuts.iter().map(|c| (c.start, c.end, c.crossfade)).collect();
+        assert_eq!(spans, [(0.0, 9.0, 0.0), (20.0, 21.0, 1.0), (0.0, 3.0, 0.0), (21.0, 24.0, 3.0), (3.0, 10.0, 0.0)]);
+        assert_eq!(offsets(&f.cuts), [0.0, 8.0, 9.0, 9.0, 12.0]);
+        assert_eq!(edit_length(&f.cuts), edit_length(&main));
+        // Two see-through cuts overlapping would be three pictures: they
+        // hide the main track.
+        let up = [faint(over("u", 2.0, 20.0, 24.0, 0.0, 0.0), &[(20.0, 0.5)]), faint(over("v", 5.0, 0.0, 3.0, 0.0, 0.0), &[(0.0, 0.5)])];
+        assert!(flatten(&main, &up).cuts.iter().all(|c| c.over.is_none()));
     }
 }
