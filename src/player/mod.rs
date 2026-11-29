@@ -3568,8 +3568,16 @@ impl App {
                     // left at its edge.
                     let outside = self.playing_cut().filter(|_| paused).map(|(cut, t)| (t + frames * frame, cut.start, cut.end)).filter(|&(to, start, end)| to < start - 0.5 * frame || to > end - 0.5 * frame);
                     match outside {
-                        Some(_) => {
-                            let at = self.position() + frames * frame;
+                        Some((_, _, end)) => {
+                            // Forwards, past the cut's end whatever the
+                            // frame shown: a cut ending between two frames
+                            // (30.0 s, its last frame at 29.963) left a
+                            // step short of the end, and stepping stood
+                            // still there.
+                            let mut at = self.position() + frames * frame;
+                            if frames > 0.0 {
+                                at = at.max(self.edit.edit_time(self.current, end));
+                            }
                             if at >= 0.0
                                 && at < self.edit.duration()
                                 && let Some((i, t)) = self.edit.locate(at + 1e-6).filter(|&(i, _)| i != self.current)
