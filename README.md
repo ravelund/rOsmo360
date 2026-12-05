@@ -24,6 +24,7 @@ I vibed this tool primarily for Linux, since I couldn't find anything close to D
   - fades each lens out smoothly where DJI's masks hide the selfie stick, so glare leaves no line in the sky.
 - **Stabilisation** from the camera's built-in 1 kHz motion data, with rolling-shutter correction:
   - **Horizon**: a level horizon that follows where you point the camera.
+  - **Follow**: the camera's own tilt and roll, smoothed: the shake goes, but the picture leans with a motorbike into a bend.
   - **Level**: a level horizon that stays pointing one way in the world while the camera turns.
   - **World lock**: the view stays fixed in the world, tilt included.
 - **Free look**: drag to look around, scroll to zoom, and roll the view, or type the view's yaw, pitch, roll and field of view (or drag their names) to frame shots exactly alike.

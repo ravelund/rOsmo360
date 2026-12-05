@@ -158,6 +158,7 @@ Perspective and little planet are one family. A keyframed move can morph smoothl
 The camera records its own motion about a thousand times a second, and rOsmo360 uses that to steady the picture.
 
 - **Horizon** (the default) keeps the horizon level and follows where the camera points, smoothed. It looks like a steady camera operator.
+- **Follow** takes the shake out but keeps the camera's own tilt and roll, smoothed, instead of levelling them. On a motorbike or a bicycle the picture leans into the bends with the rider, which Horizon would straighten out. The view's angles sit on top of the camera's mounting, so a camera mounted a little crooked is straightened with the view's roll and pitch, and one mounted upside down with a roll of 180°.
 - **Level** keeps the horizon level like Horizon, but holds the direction the camera pointed when the clip started, instead of following it. A mountain stays put while the camera turns, and the picture stays level even if the camera started tilted. Use it for a view that should stay on one thing while you turn around.
 - **World lock** also holds the view still in the world, but keeps the clip's starting orientation exactly, including any tilt it started with.
 - **Off** shows the picture as the camera saw it.
