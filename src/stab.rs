@@ -37,6 +37,11 @@ impl ImuAxes {
 pub enum Mode {
     /// No stabilisation: the view is the rig.
     Off,
+    /// The rig's orientation smoothed over the window, tilt and roll
+    /// included: shake is taken out, but the view leans and climbs with the
+    /// camera (a motorcycle's lean in a bend), as DJI Studio's stabilisation
+    /// with Horizon Leveling off.
+    Follow,
     /// Level horizon, heading follows the camera's smoothed heading.
     Horizon,
     /// Level horizon, heading fixed where the camera pointed at the start
@@ -49,13 +54,14 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Off, Mode::Horizon, Mode::Level, Mode::Lock];
+    pub const ALL: [Mode; 5] = [Mode::Off, Mode::Follow, Mode::Horizon, Mode::Level, Mode::Lock];
 }
 
 impl std::fmt::Display for Mode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Mode::Off => "Off",
+            Mode::Follow => "Follow",
             Mode::Horizon => "Horizon",
             Mode::Level => "Level",
             Mode::Lock => "World lock",
@@ -118,6 +124,25 @@ impl Stabilizer {
     pub fn world_from_view(&self, t_ms: f64) -> M3 {
         match self.mode {
             Mode::Off => self.world_from_rig(t_ms),
+            Mode::Follow => {
+                // Average the rig's forward and down axes over the window,
+                // then square them up again.
+                let n = 32;
+                let (mut fwd, mut down) = ([0.0; 3], [0.0; 3]);
+                for k in 0..=n {
+                    let t = t_ms + self.smooth_ms * (2.0 * k as f64 / n as f64 - 1.0);
+                    let r = self.world_from_rig(t);
+                    for i in 0..3 {
+                        fwd[i] += r[i][2];
+                        down[i] += r[i][1];
+                    }
+                }
+                let fwd = normalise(fwd);
+                let along: f64 = (0..3).map(|i| down[i] * fwd[i]).sum();
+                let down = normalise([0, 1, 2].map(|i| down[i] - along * fwd[i]));
+                // Columns are the view's x (right), y (down), z (forward).
+                transpose([cross(down, fwd), down, fwd])
+            }
             Mode::Lock => self.world_from_rig(self.quats[0].0),
             Mode::Level => {
                 let r = self.world_from_rig(self.quats[0].0);
@@ -301,5 +326,37 @@ mod tests {
         let (h0, h1) = (horizon.world_from_view(0.0), horizon.world_from_view(1000.0));
         let cos = h0[0][2] * h1[0][2] + h0[1][2] * h1[1][2];
         assert!(cos.abs() < 1e-6, "{cos}");
+        // Follow keeps the camera's 30° tilt where horizon levels it, and
+        // a camera holding still is followed exactly.
+        let still: Vec<_> = (0..=10).map(|k| (k as f64 * 100.0, quat(0.0))).collect();
+        let follow = Stabilizer::new(&still, Mode::Follow, ImuAxes::X180, -1.0, 500.0);
+        let (f, r) = (follow.world_from_view(500.0), follow.world_from_rig(500.0));
+        assert!(f.iter().flatten().zip(r.iter().flatten()).all(|(x, y)| (x - y).abs() < 1e-9));
+        assert!((f[2][1] + 1.0).abs() > 0.1);
+    }
+
+    #[test]
+    fn follow_smooths_shake_but_keeps_the_lean() {
+        // Leaning 20° into a bend, shaking ±4° of roll at 10 Hz.
+        let roll = |deg: f64| {
+            let r = (deg / 2.0).to_radians();
+            // About the rig's forward axis (z); X180 maps it to the IMU's −z.
+            [r.cos(), 0.0, 0.0, -r.sin()]
+        };
+        let quats: Vec<_> = (0..=2000).map(|k| {
+            let t = k as f64;
+            (t, roll(20.0 + 4.0 * (2.0 * std::f64::consts::PI * t / 100.0).sin()))
+        }).collect();
+        let follow = Stabilizer::new(&quats, Mode::Follow, ImuAxes::X180, -1.0, 500.0);
+        // The window holds ten whole shakes, so the view sits where a camera
+        // held still at the 20° lean would put it, while the rig shakes.
+        let leant: Vec<_> = (0..=2000).map(|k| (k as f64, roll(20.0))).collect();
+        let steady = Stabilizer::new(&leant, Mode::Off, ImuAxes::X180, -1.0, 0.0);
+        let apart = |a: M3, b: M3| a.iter().flatten().zip(b.iter().flatten()).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max);
+        for t in [600.0, 825.0, 1000.0, 1375.0] {
+            let (v, s) = (follow.world_from_view(t), steady.world_from_view(t));
+            assert!(apart(v, s) < 2e-3, "{} at {t}", apart(v, s));
+        }
+        assert!(apart(follow.world_from_rig(825.0), steady.world_from_view(825.0)) > 0.05);
     }
 }

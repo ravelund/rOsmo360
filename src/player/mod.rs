@@ -3593,7 +3593,8 @@ impl App {
                 "s" | "S" => {
                     let mode = self.clip.as_ref().map_or(self.opts.stabilize, |c| c.playback.media.stab.mode());
                     let next = match mode {
-                        Mode::Off => Mode::Horizon,
+                        Mode::Off => Mode::Follow,
+                        Mode::Follow => Mode::Horizon,
                         Mode::Horizon => Mode::Level,
                         Mode::Level => Mode::Lock,
                         Mode::Lock => Mode::Off,
@@ -4237,6 +4238,7 @@ fn cut_labels(c: &Cut, default: Mode) -> Vec<String> {
     match c.stabilize.unwrap_or(default) {
         Mode::Horizon => {}
         Mode::Off => label += " · unstabilised",
+        Mode::Follow => label += " · follow",
         Mode::Level => label += " · level",
         Mode::Lock => label += " · world lock",
     }
