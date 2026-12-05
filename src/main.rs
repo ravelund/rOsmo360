@@ -979,7 +979,7 @@ fn export(project: &project::Project, opts: &StitchOpts, out: &ExportOpts, progr
         None
     } else {
         // The Resolve format is 10-bit, so 16-bit frames from the GPU.
-        match player::render::Gpu::new(out.format == ffmpeg::Format::Resolve) {
+        match player::render::Gpu::new(out.format.deep()) {
             Ok(gpu) => {
                 eprintln!("stitching on {}", gpu.name);
                 Some(gpu)
@@ -1102,7 +1102,7 @@ fn export(project: &project::Project, opts: &StitchOpts, out: &ExportOpts, progr
         let length: f64 = cuts.clone().map(|n| (plan[n].2 - if n > cuts.start { overlap[n] } else { 0 }) as f64 / fps).sum();
         let mix = ffmpeg::Mix { sound_db: project.sound.volume, music: &project.music, length, fades: project.fades, over: &placed };
         let mix = matches!(out.target, Target::One(_)).then_some(&mix);
-        let mut encoder = ffmpeg::Encoder::new(&path, out.size, fps, &sound, mix, out.format, out.format == ffmpeg::Format::Resolve && gpu.is_some())?;
+        let mut encoder = ffmpeg::Encoder::new(&path, out.size, fps, &sound, mix, out.format, out.format.deep() && gpu.is_some())?;
         // Overlays over the whole edit only; a file per cut has none.
         let lanes = if matches!(out.target, Target::One(_)) { project.overlays.iter().chain(&project.text).collect() } else { Vec::new() };
         let mut burn = overlay::Burn::new(&mut encoder, lanes, out.size, fps, project.fades, project.duration())?;

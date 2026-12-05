@@ -771,6 +771,10 @@ pub enum Format {
     /// intermediate, with the bits for grading. A GPU export feeds it 16-bit
     /// frames (`Frame::deep`).
     Resolve,
+    /// 10-bit HEVC (Main10) on the GPU's encoder (NVIDIA NVENC) and 16-bit
+    /// PCM in MOV: fast and far smaller than DNxHR, for editors that decode
+    /// HEVC (DaVinci Resolve Studio).
+    Hevc,
 }
 
 impl Format {
@@ -778,13 +782,20 @@ impl Format {
         match self {
             Format::Mp4 => "mp4",
             Format::Resolve => "mov",
+            Format::Hevc => "mov",
         }
+    }
+
+    /// It takes 16-bit frames (10 bits of picture).
+    pub fn deep(self) -> bool {
+        matches!(self, Format::Resolve | Format::Hevc)
     }
 
     fn codecs(self) -> &'static [&'static str] {
         match self {
             Format::Mp4 => &["-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac"],
             Format::Resolve => &["-c:v", "dnxhd", "-profile:v", "dnxhr_hqx", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le", "-ar", "48000"],
+            Format::Hevc => &["-c:v", "hevc_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-profile:v", "main10", "-pix_fmt", "p010le", "-tag:v", "hvc1", "-c:a", "pcm_s16le", "-ar", "48000"],
         }
     }
 }
