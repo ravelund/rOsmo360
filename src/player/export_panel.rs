@@ -88,6 +88,7 @@ impl App {
                 text("Format"),
                 format(Format::Mp4, "MP4", "H.264 and AAC: plays anywhere, small."),
                 format(Format::Resolve, "DaVinci Resolve", "10-bit DNxHR HQX with PCM sound in .mov, which Resolve's free Linux version reads, with room to grade. Large: about 28 MB a second at 1080p."),
+                format(Format::Hevc, "HEVC (NVIDIA)", "10-bit H.265 from an NVIDIA graphics card's encoder, with PCM sound in .mov: light on the processor, with room to grade, for editors that read H.265. About 4 MB a second at 2160p."),
             ]
             .spacing(6),
             column![text("Clips"), clips].spacing(6),

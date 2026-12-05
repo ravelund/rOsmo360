@@ -547,6 +547,7 @@ Click **export** (an arrow out of a tray) in the top bar, or press **Ctrl+E**, f
 3. **Format**:
    - **MP4**: H.264 video and AAC sound. Plays anywhere, small.
    - **DaVinci Resolve**: 10-bit DNxHR HQX video with uncompressed PCM sound in a `.mov`. DaVinci Resolve's free version on Linux can't read H.264, H.265 or AAC, and 10 bits leave room to grade. The files are large, about 28 MB a second at 1080p, as editing formats are.
+   - **HEVC (NVIDIA)**: 10-bit H.265 video, made by an NVIDIA graphics card's encoder, with uncompressed PCM sound in a `.mov`. It keeps the 10 bits for grading at a fraction of DNxHR's size, and leaves the computer's processor mostly free. It needs an NVIDIA card, and an editor that reads H.265 (DaVinci Resolve Studio does; its free Linux version doesn't).
 4. **Clips**: tick **A file per cut** to write each cut to its own file instead of one video, for finishing in another editor (see below).
 5. Click **Export…** and choose where to save.
 
@@ -668,6 +669,7 @@ rosmo360 export edit.json --draft -o draft.mp4                # quick and soft, 
 rosmo360 export edit.json --clips --handles 1 -o clips/        # a file per cut, with 1 s extra either side
 rosmo360 export edit.json --clips --graded -o clips/           # the same, with the cuts' LUTs and colour effects
 rosmo360 export edit.json --format resolve -o edit.mov         # 10-bit DNxHR HQX, for DaVinci Resolve on Linux
+rosmo360 export edit.json --format hevc -o edit.mov            # 10-bit HEVC from an NVIDIA card's encoder
 rosmo360 export edit.json --fps 30 -o edit.mp4                 # at 30 frames a second, whatever the clips were filmed at
 ```
 
