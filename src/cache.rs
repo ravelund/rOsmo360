@@ -29,7 +29,9 @@ use telemetry_parser::rig::CameraRig;
 /// they outlive updates, so a new version doesn't re-read every clip.
 ///
 /// 2 (0.7.0): telemetry entries hold the colour mode (D-Log M).
-const FORMAT: u32 = 2;
+/// 3: the attitude comes from the proxy when the clip has one
+/// (`proxy_telemetry`), at its 500 Hz.
+const FORMAT: u32 = 3;
 const MAGIC: &[u8; 8] = b"rOsmo360";
 /// What entries are named, after the fingerprint.
 const KINDS: [&str; 3] = ["telemetry", "thumbs", "wave"];
