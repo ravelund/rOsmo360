@@ -37,10 +37,9 @@ impl ImuAxes {
 pub enum Mode {
     /// No stabilisation: the view is the rig.
     Off,
-    /// The rig's orientation smoothed over the window, tilt and roll
-    /// included: shake is taken out, but the view leans and climbs with the
-    /// camera (a motorcycle's lean in a bend), as DJI Studio's stabilisation
-    /// with Horizon Leveling off.
+    /// The camera's own orientation, smoothed: shake is taken out, but the
+    /// view leans and climbs with the camera (a motorbike leaning into a
+    /// bend) where horizon would level it.
     Follow,
     /// Level horizon, heading follows the camera's smoothed heading.
     Horizon,
