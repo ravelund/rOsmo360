@@ -3596,7 +3596,8 @@ impl App {
                         Mode::Off => Mode::Horizon,
                         Mode::Horizon => Mode::Level,
                         Mode::Level => Mode::Lock,
-                        Mode::Lock => Mode::Off,
+                        Mode::Lock => Mode::Lean,
+                        Mode::Lean => Mode::Off,
                     };
                     return self.update(Message::Stab(next));
                 }
@@ -4237,6 +4238,7 @@ fn cut_labels(c: &Cut, default: Mode) -> Vec<String> {
     match c.stabilize.unwrap_or(default) {
         Mode::Horizon => {}
         Mode::Off => label += " · unstabilised",
+        Mode::Lean => label += " · lean",
         Mode::Level => label += " · level",
         Mode::Lock => label += " · world lock",
     }

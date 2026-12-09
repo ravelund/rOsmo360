@@ -265,7 +265,7 @@ Player keys:
 - Drag: look. Right-drag or Q/E: roll. ↑/↓: pitch. Shift+←/→: yaw.
 - Scroll: zoom.
 - Space: play/pause. ←/→: seek ±5 s. `,` `.`: frame step.
-- S: stabilisation mode (off → horizon → level → lock). R: rolling shutter. P: projection. M: mute.
+- S: stabilisation mode (off → horizon → level → lock → lean). R: rolling shutter. P: projection. M: mute.
 - Ctrl+O: open. Seek bar: drag to scrub.
 - 0: reset view. F: fullscreen.
 - Ctrl+O / the add-clips button: append clips (several at once) as cuts. C: split the cut at the playhead. Drag a cut's edge to trim it, drag the cut to move it. Shift+Del: delete the selected cut. Ctrl+Z / Ctrl+Shift+Z: undo / redo. Ctrl+S / Ctrl+Shift+S / Ctrl+Shift+O / Ctrl+N: save / save as / open a project / start a new one (`Message::NewProject`: empty edit back to the start screen, the library kept) (`project::Project` JSON, the file `export` reads; clips under the project's folder are stored relative). `play edit.json` opens one. Closing the window, opening another project or starting a new one with unsaved changes asks Save / Don't save / Cancel (rfd message dialog; `exit_on_close_request` is off and `window::close_requests` drives it). The top bar's Export button (or Ctrl+E) opens the Export panel at the right (`export_panel.rs`, in the Effects panel's place: one of the two at a time; 0.4, user 2026-10-14): resolution, format (MP4 / DaVinci Resolve), a file per cut with Graded, what it will make, and Export…, which renders the edit with the CLI's `export` on a thread (progress and Cancel in the top bar; Aspect stays there too), at the picked resolution, in the aspect lock's shape (16:9 when free), with the player's stabilisation and rolling-shutter settings.
