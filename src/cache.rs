@@ -1,7 +1,7 @@
 //! What loading a clip reads from it, kept so the next load doesn't: the
-//! calibration and attitude (telemetry-parser walks the whole `.OSV` for
-//! them: 0047, 7.4 min, took 53 s from a network share and 5.5 s from
-//! memory), the timeline thumbnails and songs' waveforms for the music
+//! calibration and attitude (from the proxy beside the clip when it has one,
+//! `proxy_telemetry`; from the clip alone a 13-minute clip took minutes on a
+//! USB hard disk), the timeline thumbnails and songs' waveforms for the music
 //! lane (a second's decode each).
 //!
 //! Entries are named by a fingerprint of the clip's contents, not its path,
@@ -16,7 +16,6 @@
 //! read half an entry; a hit refreshes the file's time, which
 //! `rosmo360 cache clear --older-than` goes by.
 
-use crate::imu;
 use anyhow::{Context, Result};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -30,7 +29,9 @@ use telemetry_parser::rig::CameraRig;
 /// they outlive updates, so a new version doesn't re-read every clip.
 ///
 /// 2 (0.7.0): telemetry entries hold the colour mode (D-Log M).
-const FORMAT: u32 = 2;
+/// 3: the attitude comes from the proxy when the clip has one
+/// (`proxy_telemetry`), at its 500 Hz.
+const FORMAT: u32 = 3;
 const MAGIC: &[u8; 8] = b"rOsmo360";
 /// What entries are named, after the fingerprint.
 const KINDS: [&str; 3] = ["telemetry", "thumbs", "wave"];
@@ -92,8 +93,8 @@ pub fn telemetry(input: &Path, progress: &dyn Fn(f64)) -> Result<Telemetry> {
     if let Some(t) = entry.as_deref().and_then(|e| hit(e, read_telemetry)) {
         return Ok(t);
     }
-    let parsed = crate::load_input(input, progress)?;
-    let t = Telemetry { rig: telemetry_parser::util::camera_rig(&parsed), quats: imu::read(&parsed).quats, color_mode: crate::dji::color_mode(input)? };
+    let (rig, quats) = crate::proxy_telemetry::load(input, progress)?;
+    let t = Telemetry { rig, quats, color_mode: crate::dji::color_mode(input)? };
     if let Some(e) = entry {
         store(&e, |w| write_telemetry(w, &t));
     }

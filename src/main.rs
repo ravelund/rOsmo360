@@ -15,6 +15,7 @@ mod lut;
 mod overlay;
 mod player;
 mod project;
+mod proxy_telemetry;
 mod ring;
 mod sheet;
 mod sky;
@@ -27,7 +28,6 @@ mod view;
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use clap::{Args, Parser, Subcommand};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use view::{Projection, Reframe, View};
@@ -1902,8 +1902,5 @@ fn seam_report(input: &Path, start: f64, duration: f64, dump: Option<&Path>, flo
 }
 
 fn load_input(input: &Path, progress: &dyn Fn(f64)) -> Result<telemetry_parser::Input> {
-    let mut f = File::open(input)?;
-    let size = f.metadata()?.len() as usize;
-    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    Ok(telemetry_parser::Input::from_stream(&mut f, size, input, progress, cancel)?)
+    proxy_telemetry::parse_clip(input, progress, false)
 }
