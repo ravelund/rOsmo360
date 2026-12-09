@@ -169,7 +169,7 @@ In the player:
 | Move / trim / delete a title or picture | Drag its block / its edges on the Text or Overlay lane / Delete |
 | Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
 | Save / open / new project | Ctrl+S (Ctrl+Shift+S: save as) / Ctrl+Shift+O / Ctrl+N |
-| Export the edit | The export button, an arrow out of a tray, or Ctrl+E: the Export panel, with the resolution (720p–2160p), the format (MP4, or 10-bit DNxHR HQX and PCM in `.mov`, which DaVinci Resolve's free Linux version can read) and **A file per cut** ("project - 001" and on, the music as WAVs, for another editor; **Graded** gives them their LUTs and effects); the aspect lock sets the shape, 16:9 when free |
+| Export the edit | The export button, an arrow out of a tray, or Ctrl+E: the Export panel, with the resolution (720p–2160p), the format (MP4; 10-bit DNxHR HQX and PCM in `.mov`, which DaVinci Resolve's free Linux version can read; or 10-bit HEVC from an NVIDIA card's encoder and PCM in `.mov`) and **A file per cut** ("project - 001" and on, the music as WAVs, for another editor; **Graded** gives them their LUTs and effects); the aspect lock sets the shape, 16:9 when free |
 
 A project saves the cuts with their keyframes, transitions, effects and volume points, the music, the levels, the titles and overlays, the fades and the aspect lock, in the same file `rosmo360 export` renders (see below). Clips in the project's folder are stored by relative path, so the folder can be moved as a whole.
 
@@ -293,10 +293,13 @@ rosmo360 export edit.json -o edit.mp4
 rosmo360 export edit.json --clips --handles 1 -o clips/      # a file per cut: "edit - 001.mp4", … with 1 s extra either side, the music as WAVs
 rosmo360 export edit.json --clips --graded -o clips/         # the same, with the cuts' LUTs and colour effects
 rosmo360 export edit.json --format resolve -o edit.mov       # 10-bit DNxHR HQX + PCM, for DaVinci Resolve on Linux
+rosmo360 export edit.json --format hevc -o edit.mov          # 10-bit HEVC on an NVIDIA GPU's encoder + PCM
 rosmo360 export edit.json --fps 30 -o edit.mp4               # at 30 fps whatever the clips' rate (100 fps clips: a third of the frames)
 ```
 
 `--format resolve` exists because DaVinci Resolve's free version on Linux reads neither H.264/H.265 nor AAC. DNxHR is an editing format, so the files are large: about 28 MB a second at 1080p. Exports decode at 8 bits unless `ROSMO360_10BIT=1` is set, the command line's version of the player's 10-bit setting; MP4s are dithered down to 8 bits either way.
+
+`--format hevc` encodes on the GPU (ffmpeg's `hevc_nvenc`, so it needs an NVIDIA card and an ffmpeg built with NVENC), which takes the encoding off the CPU: at 2160p50 the H.264 encoder kept about 19 cores busy, NVENC leaves the export using about 6, so several exports can run side by side. It keeps 10 bits like `resolve`, in far smaller files (around 33 Mbit/s, 4 MB a second, at 2160p50), for editors that read H.265, such as DaVinci Resolve Studio.
 
 `t` is the clip time in seconds; `projection` is `perspective`, `little-planet` or `equirect`; `correction` (0–1) bends the mapping from perspective (0) to the little planet's (1), and defaults to the projection's own; `ease` (how a keyframe moves on to the next) is `smooth` (the default), `linear` or `hold`. Perspective and little planet morph smoothly into each other.
 
