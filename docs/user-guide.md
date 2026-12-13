@@ -541,7 +541,7 @@ A project starts playing as soon as its first cut's clip has loaded; the others 
 
 Click **export** (an arrow out of a tray) in the top bar, or press **Ctrl+E**, for the **Export panel** at the right of the view.
 
-![The Export panel: Resolution 1080p; Frame rate, As filmed; Format MP4 or DaVinci Resolve, each with a note; Clips, "A file per cut"; what the export will make, "1920 × 1080, 0:42.50", in the aspect's shape; the Export… button; and Test features, with the Zero-copy decoding switch and its note](guide/export-panel.png)
+![The Export panel: Resolution 1080p; Frame rate, As filmed; Format MP4, DaVinci Resolve or HEVC (NVIDIA), each with a note; Clips, "A file per cut"; what the export will make, "1920 × 1080, 0:42.50", in the aspect's shape; the Export… button; and Test features, with the Zero-copy decoding switch and its note](guide/export-panel.png)
 
 1. **Resolution**: 720p, 1080p (the default, good for sharing online), 1440p or 2160p (4K). It's the short side of the picture, so 1080p is 1920 × 1080 for 16:9, or 1080 × 1920 for 9:16. The shape comes from the **Aspect** picker in the top bar, 16:9 when it's Free; the panel says what you'll get.
 2. **Frame rate**: **As filmed** keeps the clips' own rate (an edit of clips at different rates takes its first Osmo clip's). Or pick 24, 25, 30, 50, 60 or 100 frames a second: frames are dropped or repeated to it, and nothing changes speed. Clips filmed at 100 fps export about three times as fast at 30, as there's a third of the frames to stitch. A rate close to the clips' own but not equal (30 for clips filmed at 29.97) repeats a frame every half minute or so; As filmed avoids that.
