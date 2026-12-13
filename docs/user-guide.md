@@ -58,7 +58,7 @@ On an Apple Silicon Mac, rOsmo360 can be built from source for now; see the [REA
 
 ### What you need
 
-- Clips from the Osmo 360 (`.OSV`), in any of its video modes, 100 fps included. Copy the `.LRF` file that the camera records next to each clip as well. It's a small preview version, and rOsmo360 uses it for smooth playback, scrubbing and thumbnails.
+- Clips from the Osmo 360 (`.OSV`), in any of its video modes, 100 fps included. Copy the `.LRF` file that the camera records next to each clip as well. It's a small preview version, and rOsmo360 uses it for smooth playback, scrubbing and thumbnails, and reads the camera's motion data from it, so a clip opens in seconds even the first time.
 - If you like, ordinary videos and photos to mix in: MP4, MOV, MKV and the like, and JPG, PNG, WebP, BMP or TIFF (see [Ordinary videos and photos](#ordinary-videos-and-photos)).
 - A GPU with up-to-date drivers (Vulkan on Linux, Metal on a Mac). It decodes the video, draws the view and renders exports.
 
@@ -629,7 +629,7 @@ Keys only work while you're not typing: in the Text panel's box or a view angle,
 ## 18. Tips and troubleshooting
 
 - **Playback stutters.** Use the **Proxy (LRF)** source; it needs far less than the full `.OSV`, and through a crossfade the player decodes two cuts at once. Ordinary videos play at up to 1920 px whatever the source says. If a clip has no `.LRF`, copy it from the camera's card; DJI records one next to every clip. Footage on an SSD plays and scrubs more smoothly than on a spinning disk or a network drive.
-- **Clips open slowly the first time.** That's rOsmo360 reading the camera's motion data; the second time the clip opens almost at once. To have a whole card ready before you start, see [the clip cache](#20-the-clip-cache).
+- **Clips open slowly the first time.** That's rOsmo360 reading the camera's motion data; the second time the clip opens almost at once. With the clip's `.LRF` beside it, even the first time takes seconds (8 s for a 13-minute clip from a USB hard disk, against two minutes without it). To have a whole card ready before you start, see [the clip cache](#20-the-clip-cache).
 - **The paused picture keeps changing sharpness.** Turn off **Full res** in the top bar while keyframing.
 - **Something close to the camera looks doubled or cut at the edges.** That's the seam where the two lenses meet. rOsmo360 lines up close subjects and cuts cleanly where it can't, but a hand or face very close to the seam can still show it, most of all next to the selfie stick, where the two lenses overlap least. Turn the view so close subjects sit away from the sides of the camera. The **Fine seam alignment** test feature in [Settings](#16-settings) can sharpen such edges a little.
 - **"World lock" starts tilted.** It holds the clip's first orientation. Use **Level** instead: it holds the direction but keeps the horizon level.
@@ -717,7 +717,7 @@ Projects are small JSON files you can also write or change by hand; the [README]
 
 ## 20. The clip cache
 
-What rOsmo360 reads from a clip the first time, the calibration, the motion data and the timeline's thumbnails, and each song's waveform, is kept in a cache, so the next time the clip opens in a fraction of a second, in any project and from the command line too. (One 7-minute clip on a network share: 46 s the first time, 0.4 s after.) It recognises a clip by its contents, so moving or renaming footage doesn't matter, and a changed file is read afresh.
+What rOsmo360 reads from a clip the first time, the calibration, the motion data and the timeline's thumbnails, and each song's waveform, is kept in a cache, so the next time the clip opens in a fraction of a second, in any project and from the command line too. (A 13-minute clip from a USB hard disk: 8 s the first time with its `.LRF` beside it, 0.4 s after.) It recognises a clip by its contents, so moving or renaming footage doesn't matter, and a changed file is read afresh.
 
 ```sh
 rosmo360 cache                                  # where it is, how many clips, how big

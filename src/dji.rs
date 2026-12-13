@@ -51,10 +51,24 @@ impl ColorMode {
 /// field 1) in the first `djmd` sample: ProductMeta's field 2. A clip
 /// without one (left out, as proto3 leaves out zero) is normal colour.
 pub fn color_mode(input: &Path) -> Result<ColorMode> {
+    Ok(first_sample(input)?.map_or(ColorMode::Normal, |s| mode_in(&s)))
+}
+
+/// When `input`'s first frame was captured, in microseconds on the camera's
+/// clock (from power-up): `FrameMetaHeader.frame_timestamp`, ProductMeta's
+/// field 3, its field 1, its field 2, in the first `djmd` sample. An OSV and
+/// its proxy (.LRF) share the clock, so this says how far apart they start.
+pub fn first_frame_us(input: &Path) -> Result<u64> {
+    let sample = first_sample(input)?.with_context(|| format!("{} has no DJI metadata", input.display()))?;
+    frame_us_in(&sample).with_context(|| format!("no frame time in {}'s DJI metadata", input.display()))
+}
+
+/// The first `djmd` sample (a ProductMeta), or `None` without such a stream.
+fn first_sample(input: &Path) -> Result<Option<Vec<u8>>> {
     // The first djmd stream among the data streams (dbgi ones follow).
     let tags = ffmpeg::probe(input, "d", "stream=codec_tag_string")?;
     let Some(n) = tags.lines().position(|t| t.trim() == "djmd") else {
-        return Ok(ColorMode::Normal);
+        return Ok(None);
     };
     let out = ffmpeg::tool("ffmpeg")
         .args(["-v", "error", "-nostdin", "-i"])
@@ -63,7 +77,23 @@ pub fn color_mode(input: &Path) -> Result<ColorMode> {
         .stderr(Stdio::null())
         .output()
         .context("running ffmpeg")?;
-    Ok(mode_in(&out.stdout))
+    Ok(Some(out.stdout))
+}
+
+/// The frame time in one `djmd` sample.
+fn frame_us_in(sample: &[u8]) -> Option<u64> {
+    let frame = fields(sample).find_map(|f| match f {
+        (3, Value::Bytes(b)) => Some(b),
+        _ => None,
+    })?;
+    let header = fields(frame).find_map(|f| match f {
+        (1, Value::Bytes(b)) => Some(b),
+        _ => None,
+    })?;
+    fields(header).find_map(|f| match f {
+        (2, Value::Int(us)) => Some(us),
+        _ => None,
+    })
 }
 
 /// The colour mode in one `djmd` sample (a ProductMeta).
@@ -147,5 +177,24 @@ mod tests {
         assert_eq!(mode_in(&[]), ColorMode::Normal);
         // Cut short, it stops instead of reading past the end.
         assert!(fields(&product[..product.len() - 1]).count() <= 2);
+    }
+
+    /// ProductMeta { frame_meta (3) { frame_meta_header (1) { frame_seq_num (1),
+    /// frame_timestamp (2): 147138565086 } } }, after a stream_meta (2).
+    #[test]
+    fn reads_the_frame_time() {
+        let mut header = vec![0x08, 0x05, 0x10];
+        let mut us = 147_138_565_086u64;
+        while us >= 0x80 {
+            header.push((us as u8 & 0x7f) | 0x80);
+            us >>= 7;
+        }
+        header.push(us as u8);
+        let mut frame = vec![0x0a, header.len() as u8];
+        frame.extend(&header);
+        let mut product = vec![0x12, 2, 0x08, 0x00, 0x1a, frame.len() as u8];
+        product.extend(&frame);
+        assert_eq!(frame_us_in(&product), Some(147_138_565_086));
+        assert_eq!(frame_us_in(&[0x12, 2, 0x08, 0x00]), None);
     }
 }
