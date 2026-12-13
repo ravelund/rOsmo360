@@ -13,20 +13,32 @@
 //!   carries the same attitude, at 500 Hz to the clip's 1 kHz, in a file a
 //!   twentieth the size: 2 s.
 //!
-//! The proxy's attitude needs two corrections, because telemetry-parser
-//! reads it as it would a clip:
+//! The proxy carries every other frame's metadata packet, each with that
+//! frame's own readings (20 ms of them at 1 kHz), and telemetry-parser reads
+//! it as it would a clip, which takes three corrections:
 //!
 //! - It times a recording by its video's frame rate over the sensor's, as
 //!   for slow motion. The proxy's 25 fps of the clip's 50 isn't slow motion,
 //!   only every other frame, so its times come out doubled.
+//! - It spaces the readings by a line fitted through the packets' stamps,
+//!   taking them to follow one another without a break, so a packet's 20 ms
+//!   are spread over the 40 ms to the next. Left so, the readings ran up to
+//!   7 ms early or late in a sawtooth a proxy frame long, and a stabilised
+//!   picture wobbled twice as much as from the clip (0049, a 50 fps clip
+//!   swung at up to 400°/s: 0.43° a frame against 0.23°). Each packet's
+//!   readings are drawn back together from its first.
 //! - Its times count from the proxy's own first frame, which can be a frame
-//!   or a few before or after the clip's; and its readings sit 9.5 ms
-//!   (`PROXY_STAMP_MS`) later than the clip's same readings.
+//!   or a few before or after the clip's.
 //!
-//! Measured on six clips from five days, whose first frames were 0, -20, +40
-//! and +60 ms apart, the attitude so placed agrees with the clip's to
-//! 0.04-0.11° on average. Only that pairing (a 50 fps clip, a 25 fps proxy)
-//! is measured, so any other reads the clip. The proxy's lens calibration is
+//! The proxy's first packet is the clip's second frame's, and the modes that
+//! hold the starting orientation take it from the first reading, so the
+//! clip's first packet (read for the calibration anyway) goes in front.
+//!
+//! So placed, the proxy's readings are the clip's own, at their times to
+//! 0.3 ms; between packets (20 ms) they are interpolated. On 0049 the
+//! attitude agrees with the clip's to 0.02° on average, and a stabilised
+//! render to 0.02° a frame. Only that pairing (a 50 fps clip, a 25 fps
+//! proxy) is measured, so any other reads the clip. The proxy's lens calibration is
 //! made for its own picture (scaled to its size, its readout timed as slow
 //! motion), so the calibration still comes from the clip: its first metadata
 //! sample, one seek.
@@ -41,10 +53,6 @@ use telemetry_parser::rig::CameraRig;
 
 /// The attitude series: (ms, quaternion w x y z).
 pub type Quats = Vec<(f64, [f64; 4])>;
-
-/// How much later the proxy's readings are stamped than the clip's same
-/// readings, once both count from the same frame.
-const PROXY_STAMP_MS: f64 = 9.5;
 
 /// `input`'s lens calibration and attitude: the attitude from its proxy when
 /// it has one that can stand in for it, else from the clip itself.
@@ -78,19 +86,36 @@ fn from_proxy(input: &Path, proxy: &Path, progress: &dyn Fn(f64)) -> Result<Opti
     if (clip_fps - 50.0).abs() >= 0.01 || (proxy_fps - 25.0).abs() >= 0.01 {
         return Ok(None);
     }
-    let rig = telemetry_parser::util::camera_rig(&parse_clip(input, &|_| {}, true)?).context("no lens calibration in the clip")?;
-    let shift_ms = (dji::first_frame_us(proxy)? as f64 - dji::first_frame_us(input)? as f64) / 1000.0 - PROXY_STAMP_MS;
+    let first_packet = parse_clip(input, &|_| {}, true)?;
+    let rig = telemetry_parser::util::camera_rig(&first_packet).context("no lens calibration in the clip")?;
+    let shift_ms = (dji::first_frame_us(proxy)? as f64 - dji::first_frame_us(input)? as f64) / 1000.0;
     let mut f = File::open(proxy)?;
     let size = f.metadata()?.len() as usize;
     // telemetry-parser picks its reader by the file's extension and has none
     // for .LRF; by the clip's name it reads the proxy as the clip it is.
     let parsed = telemetry_parser::Input::from_stream(&mut f, size, input, progress, Arc::new(AtomicBool::new(false)))?;
-    let scale = proxy_fps / clip_fps;
-    let quats: Quats = imu::read(&parsed).quats.into_iter().map(|(t, q)| (t * scale + shift_ms, q)).collect();
+    let proxy = retime(imu::packets(&parsed), proxy_fps / clip_fps, shift_ms);
+    let from = proxy.first().map_or(f64::INFINITY, |r| r.0);
+    let mut quats: Quats = imu::packets(&first_packet).into_iter().flatten().filter(|r| r.0 < from).collect();
+    quats.extend(proxy);
     let (Some(first), Some(last)) = (quats.first(), quats.last()) else { bail!("no motion data in the proxy") };
     let (span, duration) = ((last.0 - first.0) / 1000.0, ffmpeg::duration(input)?);
     ensure!((span - duration).abs() < 1.0, "the proxy's motion data spans {span:.1} s of the clip's {duration:.1} s");
     Ok(Some((Some(rig), quats)))
+}
+
+/// The proxy's packets of readings on the clip's clock. telemetry-parser
+/// spaced each packet's readings `1 / scale` too far apart and then timed
+/// the whole series `1 / scale` times too slow; `shift_ms` is where the
+/// proxy's first frame falls in the clip.
+fn retime(packets: Vec<Quats>, scale: f64, shift_ms: f64) -> Quats {
+    packets
+        .into_iter()
+        .flat_map(|packet| {
+            let first = packet.first().map_or(0.0, |r| r.0);
+            packet.into_iter().map(move |(t, q)| ((first + (t - first) * scale) * scale + shift_ms, q))
+        })
+        .collect()
 }
 
 /// A clip read as if it ended with its index (`moov`): what follows it is
@@ -182,5 +207,18 @@ mod tests {
         head.read_to_end(&mut rest).unwrap();
         assert_eq!(rest, file[end - 8..end]);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// Every other 20 ms frame's packet, as telemetry-parser times a 25 fps
+    /// proxy of a 50 fps clip: the packets 80 ms apart, their 20 readings
+    /// 4 ms apart. On the clip's clock they're 40 ms apart, 1 ms apart
+    /// within, from the shift on.
+    #[test]
+    fn proxy_packets_go_back_to_their_frames() {
+        let q = [1.0, 0.0, 0.0, 0.0];
+        let packets = (0..3).map(|p| (0..20).map(|i| (p as f64 * 80.0 + i as f64 * 4.0, q)).collect()).collect();
+        let times: Vec<f64> = retime(packets, 0.5, 20.0).iter().map(|r| r.0).collect();
+        let want: Vec<f64> = (0..3).flat_map(|p| (0..20).map(move |i| 20.0 + p as f64 * 40.0 + i as f64)).collect();
+        assert_eq!(times, want);
     }
 }

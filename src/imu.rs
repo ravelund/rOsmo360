@@ -31,3 +31,12 @@ pub fn read(input: &Input) -> Imu {
     }
     imu
 }
+
+/// The fused attitude a metadata packet (a frame's) at a time, so a reader
+/// can tell where one packet's readings end and the next one's begin.
+pub fn packets(input: &Input) -> Vec<Vec<(f64, [f64; 4])>> {
+    input.samples.iter().flatten().filter_map(|sample| {
+        let q = sample.tag_map.as_ref()?.get(&GroupId::Quaternion)?.get_t(TagId::Data) as Option<&Vec<TimeQuaternion<f64>>>;
+        Some(q?.iter().map(|q| (q.t, [q.v.w, q.v.x, q.v.y, q.v.z])).collect())
+    }).collect()
+}
