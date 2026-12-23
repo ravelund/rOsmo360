@@ -241,6 +241,13 @@ Not done yet, roughly in priority order:
     - #8 a clip's attitude from its proxy (`proxy_telemetry.rs`), for 50 fps clips with a 25 fps LRF only (others read the clip, quietly), plus `Head`: the clip read as if it ended at `moov`, since the Osmo's `camd` box after it made telemetry-parser read the whole file looking for the index (all clips gain). Tested on the user's first 50 fps clip (`/mnt/media/VirtualShare/RustP/Projects/rOsmo360-TestVideos/` 0049; 0048 there is 100 fps 1920²): as submitted the lock-mode wobble doubled (0.43° yaw a frame against 0.23°). Cause in "Proxy telemetry" below; fixed in d449141, after which the proxy route's render matches the clip route's to 0.02° a frame, loading in 1-2.5 s against 13 s. `cache::FORMAT` 3.
     Docs: the guide and README have Lean, HEVC and the proxy (only for 50 fps clips). export-panel.png retaken with HEVC (fullscreen crop 4820,44,5120,960). PRs #6-#8 closed as merged by the master push.
 
+18. **1.0.0 (version set 2026-12-23, not released yet): sharpness, noise reduction, a histogram and the zero-copy crash.** The user ran it on an upscaled DV clip and exported without a crash.
+    - Sharpness and Noise reduction (`Grade::sharpness`, `Grade::denoise`, JSON `"sharpness"`/`"denoise"`, 0..1, cuts only): `grade::Detail`, mirrored by the shader's `detailed`, on the framed picture before the LUT. The radius grows with the view's size and with how many of its pixels one of the source's covers (at one pixel a soft source hardly changed). `gpu_detail_matches_the_cpu`; exports at full strength, GPU vs CPU: DV 43.3 dB, 0037 38.6. Both off, 0037's export is byte-identical to 0.9.5's. At 100 % noise reduction fine texture (wood grain) goes too.
+    - Histogram (`player/histogram.rs`, the button at the top of the Effects panel, `settings.json` `histogram`): counted on the CPU from 160 × 90 points of the view with the LUT and effects, without noise reduction and sharpening. `histogram::picture_at` is shared with the eyedropper.
+    - Zero-copy crashed at the end of an export (SIGSEGV in the NVIDIA driver): `Shared`'s cleanup ran after wgpu had closed the device when only ordinary videos were exported (5 of 5 with `ROSMO360_ZEROCOPY=1`, 0 of 5 after), and with 360 clips while a decode thread was still at work (now and then, seen under gdb). `Shared` now holds the device open and joins its decode threads first.
+    - Open: with the GPU's memory full (an AI upscaler plus three exports at once) one export finished with about half its frames framed wrong and no error; alone it was right twice. Cause not found; it should fail instead.
+    - Left for the release: effects-panel.png retaken, the release files.
+
 ## Commands
 
 ```sh
