@@ -397,7 +397,7 @@ The level runs in a straight line between points, and stays at the first and las
 
 Click **Effects** (three sliders) in the transport row, or press **G**, to open the Effects panel beside the view. It shows the effects of the cut under the playhead, or of the selected title or overlay while it's showing (see [Titles and overlays](#11-titles-and-overlays)).
 
-![The Effects panel for cut 1, a clip filmed in D-Log M, with a ✕ at the top to close it: the LUT picker on DJI Osmo 360 D-Log M to Rec.709 V1 with its Strength at 100 %; sliders for Exposure (+0.25 EV), Contrast, Highlights, Shadows, Temperature, Tint, Saturation, Vibrance (+0.15), Vignette and Opacity (100 %), each with its value and a reset arrow; below them the add-keyframe and delete-keyframe icons, the Ease picker, white balance, to all cuts and reset; the edit's Fade in and Fade out; and Correction, with the Rolling shutter switch](guide/effects-panel.png)
+![The Effects panel for cut 1, with the histogram button and a ✕ at the top: the histogram with its shares of black and burnt out; the LUT picker (None); sliders for Exposure (+0.15 EV), Contrast, Highlights (-0.30), Shadows, Temperature, Tint, Saturation, Vibrance (+0.25), Vignette, Opacity (100 %), Sharpness (35 %) and Noise reduction (20 %), each with its value and a reset arrow; below them the add-keyframe and delete-keyframe icons, the Ease picker, white balance, to all cuts and reset; and the edit's Fade in and Fade out](guide/effects-panel.png)
 
 | Effect | What it does |
 |---|---|
