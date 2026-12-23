@@ -96,7 +96,8 @@ struct Uniforms {
     /// Its crop (`view::Crop`): centre x, y, half height, roll.
     crop: [f32; 4],
     /// 1 to dither the picture's last rounding to 8 bits, then the frame's
-    /// number for the noise (`Pipeline::dither`).
+    /// number for the noise (`Pipeline::dither`); then the sharpening's
+    /// amount (0 none) and radius in pixels (`grade::Sharpen`).
     dither: [f32; 4],
     /// The LUT before the effects (`lut.rs`): (1 if on, strength, size, 0),
     /// its domain's low and high ends.
@@ -530,6 +531,9 @@ impl Pipeline {
         }
         let mut u = Uniforms::zeroed();
         u.dither = dither.map_or([0.0; 4], |n| [1.0, (n % 65536) as f32, 0.0, 0.0]);
+        if let Some(s) = crate::grade::Sharpen::of(camera, size[0] as f64, size[1] as f64) {
+            (u.dither[2], u.dither[3]) = (s.amount as f32, s.radius as f32);
+        }
         u.user = rows(camera.user);
         // A negative mapping means equirect; see the shader's `screen_ray`.
         u.screen = [size[0], size[1], camera.zoom as f32, camera.planet.map_or(-1.0, |d| d as f32)];

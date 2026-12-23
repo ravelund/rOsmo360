@@ -51,7 +51,8 @@ struct Uniforms {
     // height, .z 1 if it came as 10-bit, .w HDR (1 HLG, 2 PQ); then its crop (view.rs `Crop`): centre x, y, half height, roll.
     flat: vec4f,
     crop: vec4f,
-    // .x 1 to dither the last rounding to 8 bits, .y the frame's number.
+    // .x 1 to dither the last rounding to 8 bits, .y the frame's number,
+    // .z how much to sharpen, .w from how many pixels away.
     dither: vec4f,
     // The LUT (lut.rs): .x 1 if on, .y strength, .z size; its domain's low
     // and high ends.
@@ -425,6 +426,25 @@ fn picture(p: vec2f, a: f32) -> vec3f {
     return col[0] * share + col[1] * (1.0 - share);
 }
 
+// How bright the picture is at view pixel `p`, held at the view's edge;
+// `own` where it's black, off the picture.
+fn light_at(p: vec2f, own: f32) -> f32 {
+    let c = picture(clamp(p, vec2f(0.5), u.screen.xy - 0.5), 0.0);
+    let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+    return select(l, own, l < 0.5 / 255.0);
+}
+
+// Mirrors `Sharpen` in grade.rs: `c`, the picture at `p`, with its
+// brightness lifted away from the mean of four around it.
+fn sharpened(c: vec3f, p: vec2f) -> vec3f {
+    let r = u.dither.w;
+    let own = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+    let mean = (light_at(p - vec2f(r, 0.0), own) + light_at(p + vec2f(r, 0.0), own) + light_at(p - vec2f(0.0, r), own) + light_at(p + vec2f(0.0, r), own)) / 4.0;
+    let detail = own - mean;
+    let past = max(abs(detail) - 1.5 / 255.0, 0.0) * sign(detail);
+    return clamp(c + clamp(past * 2.0 * u.dither.z, -0.12, 0.12), vec3f(0.0), vec3f(1.0));
+}
+
 @fragment
 fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     // Where this pixel is in the layer's own picture: a push or a slide
@@ -449,6 +469,9 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         rgb = sum / f32(TAPS);
     } else {
         rgb = picture(p, 0.0);
+        if u.dither.z > 0.0 {
+            rgb = sharpened(rgb, p);
+        }
     }
     var alpha = u.trans[0].z;
     if u.trans[2].w > 0.5 {

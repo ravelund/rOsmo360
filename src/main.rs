@@ -1582,11 +1582,12 @@ pub(crate) fn grade_frame(frame: &mut stitch::Frame, camera: &view::Camera) {
     }
     let (w, h) = (frame.width, frame.height);
     let aspect = w as f64 / h as f64;
+    let sharp = grade::Sharpen::of(camera, w as f64, h as f64).map(|s| s.apply(&frame.rgb, w));
     frame.rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
         for (x, px) in row.chunks_exact_mut(3).enumerate() {
             // Pixel centres, as the shader's fragment positions.
             let at = [(x as f64 + 0.5) / w as f64 * 2.0 - 1.0, (y as f64 + 0.5) / h as f64 * 2.0 - 1.0];
-            let mut rgb = [px[0], px[1], px[2]].map(|v| v as f64 / 255.0);
+            let mut rgb = sharp.as_ref().map_or_else(|| [px[0], px[1], px[2]].map(|v| v as f64 / 255.0), |s| s[y * w + x]);
             if let Some((lut, strength)) = &lut {
                 rgb = lut.blend(rgb, *strength);
             }

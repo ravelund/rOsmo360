@@ -101,6 +101,9 @@ const PARAMS: [(&str, f64, f64, &str); 10] = [
 /// beside the LUT picker.
 const LUT: usize = 10;
 
+/// Sharpness among them, shown for cuts only: overlays aren't sharpened.
+const SHARPNESS: usize = 11;
+
 /// The panel's width.
 const WIDTH: f32 = 300.0;
 
@@ -575,6 +578,19 @@ impl App {
             sliders = sliders.push(tip(
                 column![row![text(*name).width(Length::Fill), text(label(p, v)).size(13), reset].spacing(4).align_y(Alignment::Center), control].spacing(2),
                 text(*hint),
+                tooltip::Position::Left,
+            ));
+        }
+        if !matches!(target, Some((Target::Overlay(_), _))) {
+            let v = grade.sharpness;
+            let reset = button(text("↺").size(13)).padding([0, 5]).style(button::text).on_press_maybe((enabled && v != 0.0).then(|| m(EffectMsg::Reset(Some(SHARPNESS)))));
+            sliders = sliders.push(tip(
+                column![
+                    row![text("Sharpness").width(Length::Fill), text(format!("{:.0} %", v * 100.0)).size(13), reset].spacing(4).align_y(Alignment::Center),
+                    slider(0.0..=1.0, v, |v| Message::Effect(EffectMsg::Set(SHARPNESS, v))).step(0.01).on_release(m(EffectMsg::Done)),
+                ]
+                .spacing(2),
+                text("Crisper fine detail. Judge it paused at full resolution: the proxy is softer than the export"),
                 tooltip::Position::Left,
             ));
         }

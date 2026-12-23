@@ -1,6 +1,6 @@
 //! Colour effects on the framed picture: exposure, white balance, tone,
-//! saturation, a vignette and opacity, keyframed per cut, plus the edit's
-//! fades from and to black.
+//! saturation, a vignette, opacity and sharpness, keyframed per cut, plus
+//! the edit's fades from and to black.
 //!
 //! They act on the stitched view, after framing, so the player and both
 //! export paths grade the same picture and a crossfade blends two graded
@@ -10,6 +10,7 @@
 //! colourist's controls feel.
 
 use crate::view::Ease;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// The effects' values; the default (all 0, opacity 1) is the picture
@@ -49,6 +50,10 @@ pub struct Grade {
     /// rest; keyframed with them, so a LUT can fade in or out in a cut.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub lut: f64,
+    /// 0..1: how much fine detail is lifted, before the LUT and the rest
+    /// (`Sharpen`). Cuts only: an overlay is drawn as it is.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sharpness: f64,
     /// 0..1: how far faded to black, from the edit's fades; not keyframed.
     #[serde(skip)]
     pub black: f64,
@@ -73,7 +78,7 @@ fn is_one(v: &f64) -> bool {
 }
 
 /// `Grade::values` of the picture untouched.
-pub const NEUTRAL: [f64; 11] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0];
+pub const NEUTRAL: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0];
 
 /// Stops of colour per unit of temperature or tint: at ±1, red and blue
 /// are four times apart, enough to neutralise shade or low sun.
@@ -85,19 +90,18 @@ impl Grade {
     }
 
     /// The fields as a list, for blending and the panel.
-    pub fn values(&self) -> [f64; 11] {
-        [self.exposure, self.contrast, self.highlights, self.shadows, self.temperature, self.tint, self.saturation, self.vibrance, self.vignette, self.opacity, self.lut]
+    pub fn values(&self) -> [f64; 12] {
+        [self.exposure, self.contrast, self.highlights, self.shadows, self.temperature, self.tint, self.saturation, self.vibrance, self.vignette, self.opacity, self.lut, self.sharpness]
     }
 
-    pub fn from_values(v: [f64; 11]) -> Grade {
-        let [exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, vignette, opacity, lut] = v;
-        Grade { exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, vignette, opacity, lut, black: 0.0 }
+    pub fn from_values(v: [f64; 12]) -> Grade {
+        let [exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, vignette, opacity, lut, sharpness] = v;
+        Grade { exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, vignette, opacity, lut, sharpness, black: 0.0 }
     }
 
     /// Grades display-encoded `rgb` (0..1) at screen point `at` (−1..1 each
     /// way) of a picture `aspect` wide to its height.
     pub fn apply(&self, rgb: [f64; 3], at: [f64; 2], aspect: f64) -> [f64; 3] {
-        let luma = |c: [f64; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         // Light: exposure and white balance.
         let gain = 2f64.powf(self.exposure);
         let wb = [2f64.powf(WB_STOPS * self.temperature), 2f64.powf(-WB_STOPS * self.tint), 2f64.powf(-WB_STOPS * self.temperature)];
@@ -152,6 +156,69 @@ impl Grade {
             [f(self.vignette), f(self.black), if self.is_neutral() { 0.0 } else { 1.0 }, f(self.opacity)],
         ]
     }
+}
+
+/// Sharpening: a pixel's brightness against the mean of four around it,
+/// lifted. The same is added to R, G and B, so edges gain no colour and
+/// colour noise isn't lifted. It's worked out from the picture as framed,
+/// before the LUT. The shader's `sharpened` mirrors it; change them
+/// together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sharpen {
+    pub amount: f64,
+    /// How far away the four are: whole pixels, so that each is a pixel
+    /// of the picture and the shader and the CPU read the same ones.
+    pub radius: usize,
+}
+
+/// The lift at full sharpness, per unit of detail.
+const SHARPEN_GAIN: f64 = 2.0;
+/// Detail left alone, so faint noise in a clear sky isn't lifted, and the
+/// most a pixel moves, so hard edges get no wide halos. Of the display range.
+const SHARPEN_FROM: f64 = 1.5 / 255.0;
+const SHARPEN_MOST: f64 = 0.12;
+
+impl Sharpen {
+    /// For a `width` × `height` picture seen through `camera`, if it's to
+    /// be sharpened. The radius is a 1080th of the short side, so a bigger
+    /// export looks as sharp. A spin's blur is left blurred.
+    pub fn of(camera: &crate::view::Camera, width: f64, height: f64) -> Option<Sharpen> {
+        let amount = camera.grade.sharpness.clamp(0.0, 1.0);
+        let radius = (width.min(height) / 1080.0).round().max(1.0) as usize;
+        (amount > 0.0 && camera.blur <= 0.0).then_some(Sharpen { amount, radius })
+    }
+
+    /// What to add to each channel of a pixel `own` bright with these four
+    /// around it (0..1). Black ones are off the picture's edge (or as good
+    /// as black): they don't count, or the edge would get a bright line.
+    pub fn lift(&self, own: f64, around: [f64; 4]) -> f64 {
+        let mean = around.iter().map(|&l| if l < 0.5 / 255.0 { own } else { l }).sum::<f64>() / 4.0;
+        let detail = own - mean;
+        let past = (detail.abs() - SHARPEN_FROM).max(0.0) * detail.signum();
+        (past * SHARPEN_GAIN * self.amount).clamp(-SHARPEN_MOST, SHARPEN_MOST)
+    }
+
+    /// Sharpens 8-bit `rgb`, `width` pixels a row, as 0..1 values.
+    pub fn apply(&self, rgb: &[u8], width: usize) -> Vec<[f64; 3]> {
+        let height = rgb.len() / 3 / width;
+        let light: Vec<f64> = rgb.chunks_exact(3).map(|c| luma([c[0], c[1], c[2]].map(|v| v as f64 / 255.0))).collect();
+        let r = self.radius;
+        let mut out = vec![[0.0; 3]; width * height];
+        out.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                let at = |x: usize, y: usize| light[y * width + x];
+                let around = [at(x.saturating_sub(r), y), at((x + r).min(width - 1), y), at(x, y.saturating_sub(r)), at(x, (y + r).min(height - 1))];
+                let lift = self.lift(at(x, y), around);
+                let i = (y * width + x) * 3;
+                *px = [0, 1, 2].map(|c| (rgb[i + c] as f64 / 255.0 + lift).clamp(0.0, 1.0));
+            }
+        });
+        out
+    }
+}
+
+fn luma(c: [f64; 3]) -> f64 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
 /// Where brightening light starts to roll off, in linear light (about
@@ -287,6 +354,21 @@ mod tests {
         // Opacity goes towards black, and its default is the picture whole.
         assert!(Grade::default().opacity == 1.0 && Grade::default().is_neutral());
         assert!((Grade { opacity: 0.25, ..Default::default() }.apply(grey, mid, 1.6)[0] - 0.125).abs() < 1e-9);
+    }
+
+    /// Sharpening lifts an edge both ways and leaves flat areas, faint
+    /// noise and the picture's own edge against black alone.
+    #[test]
+    fn sharpening_lifts_edges_only() {
+        let s = Sharpen { amount: 1.0, radius: 1 };
+        assert_eq!(s.lift(0.5, [0.5; 4]), 0.0);
+        assert_eq!(s.lift(0.5, [0.504, 0.5, 0.5, 0.504]), 0.0);
+        assert_eq!(s.lift(0.5, [0.0, 0.5, 0.5, 0.5]), 0.0);
+        assert!(s.lift(0.6, [0.4, 0.6, 0.6, 0.6]) > 0.05 && s.lift(0.4, [0.6, 0.4, 0.4, 0.4]) < -0.05);
+        assert_eq!(s.lift(1.0, [0.1; 4]), SHARPEN_MOST);
+        // Written only when set, so older projects read and save as before.
+        let key = EffectKey { t: 1.0, grade: Grade { sharpness: 0.5, ..Default::default() }, ease: Ease::Smooth };
+        assert_eq!(serde_json::to_string(&key).unwrap(), r#"{"t":1.0,"sharpness":0.5}"#);
     }
 
     #[test]

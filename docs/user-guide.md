@@ -411,6 +411,9 @@ Click **Effects** (three sliders) in the transport row, or press **G**, to open 
 | **Vibrance** | More colour mostly where there's little, sparing what's already colourful |
 | **Vignette** | Darker corners |
 | **Opacity** | How much shows: less fades the cut towards black (a Video 2 cut or an overlay towards see-through) |
+| **Sharpness** | Crisper fine detail, by brightness only, so edges gain no colour. For cuts, not titles and overlays |
+
+Judge **Sharpness** paused with **Full res** on: the proxy that plays is softer than what's exported. Dark, noisy footage takes less of it than daylight, and a sharpened export makes a bigger file.
 
 The turn-back arrow next to a value sets it back to none. A little goes a long way: exposure ±0.3, highlights −0.3 under a bright sky, and some vibrance are often all a shot needs.
 

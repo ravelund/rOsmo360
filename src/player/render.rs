@@ -606,6 +606,39 @@ mod tests {
         }
     }
 
+    /// The shader sharpens as `Sharpen::apply` does, at the view's edges
+    /// and beside the bars around a picture too.
+    #[test]
+    fn gpu_sharpening_matches_the_cpu() {
+        let Ok(mut gpu) = Gpu::new(false) else { return };
+        let (w, h) = (96, 64);
+        // Blocks of steps both ways.
+        let code = |x: usize, y: usize| 300 + (((x / 3) * 7 + (y / 5) * 3) % 9) as u16 * 50;
+        let frame = || {
+            let mut f = p010(w, h, |_| 0, 480, 560);
+            for y in 0..h {
+                for x in 0..w {
+                    let i = (y * w + x) * 2;
+                    f.pictures[0].data[i..i + 2].copy_from_slice(&(code(x, y) << 6).to_le_bytes());
+                }
+            }
+            f
+        };
+        // As it is, and in a wider view with black either side.
+        for size in [(w, h), (160, 64)] {
+            let mut camera = crate::view::View::home(crate::view::Projection::Perspective).camera();
+            let mut want = draw_flat_as(&mut gpu, frame(), crate::hdr::Hdr::None, size, camera);
+            let plain = want.rgb.clone();
+            camera.grade.sharpness = 0.8;
+            crate::grade_frame(&mut want, &camera);
+            let got = draw_flat_as(&mut gpu, frame(), crate::hdr::Hdr::None, size, camera);
+            let worst = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(&a, &b)| (a as i32 - b as i32).abs()).max().unwrap();
+            let (off, moved) = (worst(&got.rgb, &want.rgb), worst(&got.rgb, &plain));
+            eprintln!("{size:?}: {off} levels off, {moved} moved");
+            assert!(off <= 3 && moved > 15, "{size:?}: {off} off, {moved} moved");
+        }
+    }
+
     /// Dithered, a 10-bit grey ramp finer than 8 bits holds its shape in the
     /// 8-bit export: each column's average follows it rather than stepping.
     #[test]
