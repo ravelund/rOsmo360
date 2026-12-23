@@ -248,6 +248,12 @@ Not done yet, roughly in priority order:
     - Wrong frames with the GPU's memory full, found and fixed 2026-12-23 (first seen with an AI upscaler and three exports at once: 16 of 30 frames an old lens picture under the new frame's stabilisation, no error). ffmpeg goes on past decoding errors and exits 0 unless over two thirds fail (then 69), and `Out::retime`'s `fps` filter fills the gaps with the picture before. Reproduced by filling the memory for 1-1.5 s mid-export (a small CUDA allocator): 1 and 16 wrong frames before, and now the export stops and says the GPU ran out of memory. `ffmpeg::Tail` watches stderr as it comes for a picture lost to the GPU (`gpu_failed`; damaged footage is still shown as well as it can be); an export fails on it (both paths), playback goes on. Zero-copy already stopped at the first error. The CPU export's check wasn't hit in a test: there ffmpeg failed outright.
     - effects-panel.png retaken 2026-12-23 (0045 at 35 s, fullscreen crop 290×1016 at 4820,43).
 
+19. **Next round, 1.1 (proposed 2026-12-23; the user: "good suggestions", save it as next and go through it together then). Nothing is decided or started: go through the list with the user before building.** What's missing seen as a video editor, checked against the code:
+    - Proposed for 1.1: **speed per cut** (slow motion, timelapse, freeze frame; the big one: sound, keyframes, stabilisation, transitions and export all have to follow), **autosave** (a crash loses everything since the last save; small), **copy and paste** of cuts, effects and keyframes (today only To all cuts, for effects).
+    - Sound: wind-noise reduction; ducking the music under speech; waveforms on the video cuts (today only on music).
+    - Nice to have: markers on the timeline, perhaps on the music's beat, that cuts snap to; 360 metadata on equirect exports (small; on the README's roadmap); picture-in-picture video (Video 2 covers the whole picture; on the roadmap).
+    - Open question to the user: what they have missed most themselves when cutting their hiking films.
+
 ## Commands
 
 ```sh
