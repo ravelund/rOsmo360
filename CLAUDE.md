@@ -252,6 +252,7 @@ Not done yet, roughly in priority order:
     - Proposed for 1.1: **speed per cut** (slow motion, timelapse, freeze frame; the big one: sound, keyframes, stabilisation, transitions and export all have to follow), **autosave** (a crash loses everything since the last save; small), **copy and paste** of cuts, effects and keyframes (today only To all cuts, for effects).
     - Sound: wind-noise reduction; ducking the music under speech; waveforms on the video cuts (today only on music).
     - Nice to have: markers on the timeline, perhaps on the music's beat, that cuts snap to; 360 metadata on equirect exports (small; on the README's roadmap); picture-in-picture video (Video 2 covers the whole picture; on the roadmap).
+    - Later, a round of its own (the user, 2026-12-23: perhaps "a 3 version", 1.3 or the third round): **a voice-over track** of its own, to put one's own voice on a video, with simple voice processing: compression, noise reduction and small things of that kind. My additions, not discussed: recording it in the player while the edit plays, as well as adding a file; a low cut, a de-esser and a level target among the small things. Ducking the music under speech belongs with it, and wind-noise reduction could share the noise reduction.
     - Open question to the user: what they have missed most themselves when cutting their hiking films.
 
 ## Commands
