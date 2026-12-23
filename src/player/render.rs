@@ -417,6 +417,9 @@ pub fn encode(
     };
     let mut written = 0;
     for m in measured.iter() {
+        if let Some(why) = failed.lock().unwrap().take() {
+            bail!("{}: {why}", p.input.display());
+        }
         if gpu.pending.len() == IN_FLIGHT
             && let Some(frame) = gpu.finish()?
         {

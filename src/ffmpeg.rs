@@ -655,30 +655,65 @@ pub fn still_out(input: &Path, track: u32, t: f64, hw: Hwaccel, (width, height):
 
 /// The last lines a child wrote to stderr, read on a thread of its own (a
 /// full pipe would stall it), for saying why it failed.
-pub struct Tail(Option<std::thread::JoinHandle<Vec<String>>>);
+///
+/// It also watches for the GPU failing to decode a picture. ffmpeg goes on
+/// after that, fills the gap with the picture before and exits as if all
+/// were well: with the GPU's memory full, 16 of an export's 30 frames
+/// showed an old picture under the new frame's stabilisation.
+pub struct Tail {
+    lines: Option<std::thread::JoinHandle<Vec<String>>>,
+    lost: std::sync::Arc<std::sync::OnceLock<String>>,
+}
 
 impl Tail {
     const LINES: usize = 6;
 
+    /// Whether a line says a picture was lost to the GPU: it couldn't be
+    /// decoded, for want of memory or as the GPU's decoder failed. (Newer
+    /// ffmpegs word it the first way, up to 6.0 the second.) Not the GPU's
+    /// own complaints: a decoder that can't start on it may go on in
+    /// software and lose nothing. Damaged footage reads otherwise, and is
+    /// shown as well as it can be.
+    fn gpu_failed(line: &str) -> bool {
+        let lost = ["Decoding error", "Error while decoding", "Error submitting packet to decoder"].iter().any(|s| line.contains(s));
+        let gpu = ["Cannot allocate memory", "external library"].iter().any(|s| line.contains(s));
+        lost && gpu || line.contains("hardware accelerator failed to decode")
+    }
+
+    /// Why pictures are missing from what the decoder delivers, if the GPU
+    /// failed on some.
+    pub fn lost(&self) -> Option<String> {
+        let line = self.lost.get()?;
+        let memory = line.contains("memory");
+        let why = if memory { "the GPU ran out of memory while decoding; close other programs that use it and try again" } else { "the GPU failed while decoding" };
+        Some(format!("{why} ({line})"))
+    }
+
     /// Takes over `child`'s stderr, which must be piped.
     pub fn of(child: &mut Child) -> Self {
         let stderr = child.stderr.take().expect("stderr piped");
-        Tail(Some(std::thread::spawn(move || {
+        let lost = std::sync::Arc::new(std::sync::OnceLock::new());
+        let found = lost.clone();
+        let lines = std::thread::spawn(move || {
             use std::io::BufRead;
             let mut lines = std::collections::VecDeque::new();
             for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                if Self::gpu_failed(&line) {
+                    let _ = found.set(line.clone());
+                }
                 if lines.len() == Self::LINES {
                     lines.pop_front();
                 }
                 lines.push_back(line);
             }
             lines.into()
-        })))
+        });
+        Tail { lines: Some(lines), lost }
     }
 
     /// Why a decode that exited with `status` failed, with what it wrote.
     pub fn failure(&mut self, status: std::process::ExitStatus) -> String {
-        let lines = self.0.take().and_then(|h| h.join().ok()).unwrap_or_default();
+        let lines = self.lines.take().and_then(|h| h.join().ok()).unwrap_or_default();
         let mut why = format!("ffmpeg failed decoding ({status})");
         if !lines.is_empty() {
             why = format!("{why}: {}", lines.join("; "));
@@ -737,7 +772,13 @@ impl Decoder {
     /// the clip's end, and the export held its last frame without a word.
     pub fn next(&mut self) -> Result<Option<Frame>> {
         let mut data = vec![0; self.width * self.height * self.out.rgb_bytes()];
-        match self.stdout.read_exact(&mut data) {
+        let read = self.stdout.read_exact(&mut data);
+        if read.is_ok()
+            && let Some(why) = self.stderr.lost()
+        {
+            bail!("{}: {why}", self.input.display());
+        }
+        match read {
             Ok(()) => Ok(Some(Frame { width: self.width, height: self.height, rgb: self.out.rgb24(data), deep: false })),
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 let status = self.child.wait()?;
@@ -1097,4 +1138,25 @@ fn mixed(cmd: &mut Command, audio: &[Sound<'_>], mix: &Mix<'_>) -> Result<String
     }
     graph += &format!("{}amix=inputs={}:duration=first:normalize=0{fades}[a]", parts.concat(), parts.len());
     Ok(graph)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Tail;
+
+    /// A GPU failure in ffmpeg's messages is told from damaged footage.
+    #[test]
+    fn gpu_failures_are_told_from_damage() {
+        for line in [
+            "[vist#0:0/hevc @ 0x5567] [dec:hevc @ 0x5567] Decoding error: Generic error in an external library",
+            "[vist#0:0/hevc @ 0x5567] [dec:hevc @ 0x5567] Decoding error: Cannot allocate memory",
+            "Error while decoding stream #0:0: Cannot allocate memory",
+            "[hevc @ 0x5567] hardware accelerator failed to decode picture",
+        ] {
+            assert!(Tail::gpu_failed(line), "{line}");
+        }
+        for line in ["[CUDA @ 0x5567] cu->cuMemAlloc(&data, size) failed -> CUDA_ERROR_OUT_OF_MEMORY: out of memory", "[hevc @ 0x5567] Could not find ref with POC 12", "[vist#0:0/hevc @ 0x5567] Decoding error: Invalid data found when processing input"] {
+            assert!(!Tail::gpu_failed(line), "{line}");
+        }
+    }
 }

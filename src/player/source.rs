@@ -186,6 +186,8 @@ pub struct Stream {
     procs: Arc<Mutex<Vec<Child>>>,
     /// Why a decoder failed, set before `frames` closes: the frames simply
     /// stopping looked like the clip's end, and an export held the last one.
+    /// Also set, with the frames going on, when the GPU lost some: an export
+    /// stops, while playback is better off with a hitch.
     pub error: Arc<Mutex<Option<String>>>,
     /// Dropped: its decoders were killed, which is no failure.
     dropped: Arc<AtomicBool>,
@@ -239,7 +241,7 @@ pub fn spawn(kind: Kind, hw: Hwaccel, start: f64, fps: f64) -> Result<Stream> {
     let (error, dropped) = (Arc::new(Mutex::new(None)), Arc::new(AtomicBool::new(false)));
     let (decoders, failed, gone) = (procs.clone(), error.clone(), dropped.clone());
     thread::spawn(move || {
-        if let Some(i) = pump(outs, sizes, layout, start, fps, &tx)
+        if let Some(i) = pump(outs, sizes, layout, start, fps, &tails, &failed, &tx)
             && !gone.load(Ordering::Relaxed)
         {
             // The one that ended is exiting; the others are killed below.
@@ -260,8 +262,10 @@ pub fn spawn(kind: Kind, hw: Hwaccel, start: f64, fps: f64) -> Result<Stream> {
 }
 
 /// Reads whole frames from the decoders until one ends, giving its index,
-/// or nobody wants more.
-fn pump(mut outs: Vec<std::process::ChildStdout>, sizes: Vec<(u32, u32, bool)>, layout: Layout, start: f64, fps: f64, tx: &SyncSender<Frame>) -> Option<usize> {
+/// or nobody wants more. A decoder that lost pictures (`Tail::lost`) is put
+/// in `failed` before the frame after them goes out, and read on.
+#[allow(clippy::too_many_arguments)]
+fn pump(mut outs: Vec<std::process::ChildStdout>, sizes: Vec<(u32, u32, bool)>, layout: Layout, start: f64, fps: f64, tails: &[ffmpeg::Tail], failed: &Mutex<Option<String>>, tx: &SyncSender<Frame>) -> Option<usize> {
     for n in 0.. {
         let mut pictures = Vec::with_capacity(sizes.len());
         for (i, (&(w, h, deep), out)) in sizes.iter().zip(outs.iter_mut()).enumerate() {
@@ -270,6 +274,9 @@ fn pump(mut outs: Vec<std::process::ChildStdout>, sizes: Vec<(u32, u32, bool)>, 
                 return Some(i);
             }
             pictures.push(Picture { width: w, height: h, deep, data });
+        }
+        if let Some(why) = tails.iter().find_map(ffmpeg::Tail::lost) {
+            *failed.lock().unwrap() = Some(why);
         }
         if tx.send(Frame { pts: start + n as f64 / fps, layout, pictures }).is_err() {
             return None;
