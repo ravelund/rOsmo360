@@ -211,6 +211,13 @@ pub struct Shared {
     fence: vk::Fence,
     /// ffmpeg's handle on the device (an `AVHWDeviceContext`).
     hw: *mut AVBufferRef,
+    /// The decode threads. A cut ends before its clip does, so one is
+    /// usually still at work on the device when the export is done:
+    /// cleaning up meanwhile crashed in the driver now and then.
+    threads: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// Holds the Vulkan device open until what's above is destroyed (a
+    /// `Drop` runs before its fields'); `device` is only its handle.
+    _keep: wgpu::Device,
 }
 
 // SAFETY: used from one thread at a time (the export's); the decode
@@ -311,7 +318,8 @@ impl Shared {
             let fence = raw.create_fence(&vk::FenceCreateInfo::default(), None)?;
             drop(hal_device);
             drop(hal_adapter);
-            Ok((device, queue, Shared { device: raw, queue: copy_queue, pool, cmd, fence, hw }))
+            let shared = Shared { device: raw, queue: copy_queue, pool, cmd, fence, hw, threads: Default::default(), _keep: device.clone() };
+            Ok((device, queue, shared))
         }
     }
 
@@ -410,7 +418,7 @@ impl Shared {
         let hw = Hw(unsafe { av_buffer_ref(self.hw) });
         let tracks = tracks.to_vec();
         let (tx, rx) = sync_channel(2);
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let hw = hw;
             // SAFETY: see `decode`.
             if let Err(e) = unsafe { decode(&path, &tracks, start, hw.0, &tx) } {
@@ -420,12 +428,19 @@ impl Shared {
             // SAFETY: the thread's own reference.
             unsafe { av_buffer_unref(&mut hw) };
         });
+        let mut threads = self.threads.lock().unwrap();
+        threads.retain(|t| !t.is_finished());
+        threads.push(thread);
         Ok(rx)
     }
 }
 
 impl Drop for Shared {
     fn drop(&mut self) {
+        // Each stops at its next picture, its receiver gone.
+        for thread in self.threads.get_mut().unwrap().drain(..) {
+            let _ = thread.join();
+        }
         // SAFETY: made in `open`, used by nothing else now.
         unsafe {
             let _ = self.device.device_wait_idle();
