@@ -778,7 +778,7 @@ impl Pipeline {
                 }
                 Shot::View { ref camera, size } => {
                     let mut frame = stitch::average(camera.taps().iter().map(|c| stitch::flat(picture, size, c)));
-                    grade_frame(&mut frame, camera);
+                    grade_frame(&mut frame, camera, grade::Source::Flat(picture.height as f64));
                     frame
                 }
             };
@@ -807,7 +807,7 @@ impl Pipeline {
                     let ray = |x: f64, y: f64| stitch::apply(c.user, c.ray(w as f64 / h as f64, [x / w as f64 * 2.0 - 1.0, y / h as f64 * 2.0 - 1.0]));
                     stitch::render(&self.lenses, frames, (w, h), ray, self.only, &views, &seam)
                 }));
-                grade_frame(&mut frame, camera);
+                grade_frame(&mut frame, camera, grade::Source::Lens(self.lenses[0].per_radian(frames[self.lenses[0].input].width as f64)));
                 frame
             }
         }
@@ -1575,19 +1575,19 @@ fn encode(p: &Pipeline, start: f64, total: Option<usize>, encoder: &mut dyn ffmp
 
 /// Grades a rendered frame on the CPU, as the shader does on the GPU.
 /// Its LUT, then its effects, as the shader's `finish` does on the GPU.
-pub(crate) fn grade_frame(frame: &mut stitch::Frame, camera: &view::Camera) {
+pub(crate) fn grade_frame(frame: &mut stitch::Frame, camera: &view::Camera, source: grade::Source) {
     let (grade, lut) = (&camera.grade, camera.lut.map(|id| (lut::get(id), camera.grade.lut.clamp(0.0, 1.0))));
     if grade.is_neutral() && lut.is_none() {
         return;
     }
     let (w, h) = (frame.width, frame.height);
     let aspect = w as f64 / h as f64;
-    let sharp = grade::Sharpen::of(camera, w as f64, h as f64).map(|s| s.apply(&frame.rgb, w));
+    let detail = grade::Detail::of(camera, w as f64, h as f64, source).map(|s| s.apply(&frame.rgb, w));
     frame.rgb.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
         for (x, px) in row.chunks_exact_mut(3).enumerate() {
             // Pixel centres, as the shader's fragment positions.
             let at = [(x as f64 + 0.5) / w as f64 * 2.0 - 1.0, (y as f64 + 0.5) / h as f64 * 2.0 - 1.0];
-            let mut rgb = sharp.as_ref().map_or_else(|| [px[0], px[1], px[2]].map(|v| v as f64 / 255.0), |s| s[y * w + x]);
+            let mut rgb = detail.as_ref().map_or_else(|| [px[0], px[1], px[2]].map(|v| v as f64 / 255.0), |s| s[y * w + x]);
             if let Some((lut, strength)) = &lut {
                 rgb = lut.blend(rgb, *strength);
             }

@@ -412,8 +412,11 @@ Click **Effects** (three sliders) in the transport row, or press **G**, to open 
 | **Vignette** | Darker corners |
 | **Opacity** | How much shows: less fades the cut towards black (a Video 2 cut or an overlay towards see-through) |
 | **Sharpness** | Crisper fine detail, by brightness only, so edges gain no colour. For cuts, not titles and overlays |
+| **Noise reduction** | Evens out grain and colour speckle and keeps edges. For cuts, not titles and overlays |
 
-Judge **Sharpness** paused with **Full res** on: the proxy that plays is softer than what's exported. Dark, noisy footage takes less of it than daylight, and a sharpened export makes a bigger file.
+Judge **Sharpness** on a 360 clip paused with **Full res** on: the proxy that plays is softer than what's exported. Dark, noisy footage takes less of it than daylight, and a sharpened export makes a bigger file.
+
+**Noise reduction** works before the sharpening, so the two go together on old or dark footage: take the noise down first, then add sharpness. Too much smooths fine texture away.
 
 The turn-back arrow next to a value sets it back to none. A little goes a long way: exposure ±0.3, highlights −0.3 under a bright sky, and some vibrance are often all a shot needs.
 
@@ -425,6 +428,7 @@ The turn-back arrow next to a value sets it back to none. A little goes a long w
 
 More in the panel:
 
+- **Histogram** (the bars at the top, beside the ✕) shows or hides how the picture spreads from black at the left to white at the right: red, green and blue, with brightness as the line. It follows the LUT and the effects as you drag. Under it is how much of the picture is all black, and how much is burnt out (a colour at its brightest, where detail is lost).
 - **White balance** (the eyedropper): draw a box over something that should be grey or white, such as snow or a cloud. Temperature and tint are set to make it neutral.
 - **To all cuts** (two film frames with a plus): gives every other cut the look at the playhead, so a whole edit can share one grade.
 - **Reset** (the turn-back arrow): removes all of this cut's effects.

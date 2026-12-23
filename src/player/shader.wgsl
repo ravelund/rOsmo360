@@ -51,8 +51,7 @@ struct Uniforms {
     // height, .z 1 if it came as 10-bit, .w HDR (1 HLG, 2 PQ); then its crop (view.rs `Crop`): centre x, y, half height, roll.
     flat: vec4f,
     crop: vec4f,
-    // .x 1 to dither the last rounding to 8 bits, .y the frame's number,
-    // .z how much to sharpen, .w from how many pixels away.
+    // .x 1 to dither the last rounding to 8 bits, .y the frame's number.
     dither: vec4f,
     // The LUT (lut.rs): .x 1 if on, .y strength, .z size; its domain's low
     // and high ends.
@@ -63,6 +62,9 @@ struct Uniforms {
     // there's a wipe; then 1 if it's drawn over the other layer, and a
     // spin's blur in radians of yaw.
     trans: array<vec4f, 4>,
+    // Sharpening and noise reduction (grade.rs `Detail`): how much of each,
+    // the radius in pixels, and 1 if there's any.
+    detail: vec4f,
 }
 
 const BINS: u32 = 32u;
@@ -77,6 +79,13 @@ const TAPER_WIDTH: f32 = 12.0;
 // Must match transition.rs.
 const SOFT: f32 = 0.04;
 const TAPS: u32 = 16u;
+// Must match grade.rs.
+const RING = array<vec2f, 16>(
+    vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, -1.0), vec2f(0.0, 1.0),
+    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0),
+    vec2f(-2.0, -1.0), vec2f(1.0, -2.0), vec2f(2.0, 1.0), vec2f(-1.0, 2.0),
+    vec2f(-2.5, 1.0), vec2f(-1.0, -2.5), vec2f(2.5, -1.0), vec2f(1.0, 2.5),
+);
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var samp: sampler;
@@ -426,23 +435,42 @@ fn picture(p: vec2f, a: f32) -> vec3f {
     return col[0] * share + col[1] * (1.0 - share);
 }
 
-// How bright the picture is at view pixel `p`, held at the view's edge;
-// `own` where it's black, off the picture.
-fn light_at(p: vec2f, own: f32) -> f32 {
-    let c = picture(clamp(p, vec2f(0.5), u.screen.xy - 0.5), 0.0);
-    let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-    return select(l, own, l < 0.5 / 255.0);
-}
-
-// Mirrors `Sharpen` in grade.rs: `c`, the picture at `p`, with its
-// brightness lifted away from the mean of four around it.
-fn sharpened(c: vec3f, p: vec2f) -> vec3f {
-    let r = u.dither.w;
-    let own = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-    let mean = (light_at(p - vec2f(r, 0.0), own) + light_at(p + vec2f(r, 0.0), own) + light_at(p - vec2f(0.0, r), own) + light_at(p + vec2f(0.0, r), own)) / 4.0;
-    let detail = own - mean;
-    let past = max(abs(detail) - 1.5 / 255.0, 0.0) * sign(detail);
-    return clamp(c + clamp(past * 2.0 * u.dither.z, -0.12, 0.12), vec3f(0.0), vec3f(1.0));
+// Mirrors `Detail::pixel` in grade.rs: `own`, the picture at view pixel
+// `p`, evened out with the pixels around that look like it, then its
+// brightness lifted away from the nearest four's.
+fn detailed(own: vec3f, p: vec2f) -> vec3f {
+    let weigh = vec3f(0.2126, 0.7152, 0.0722);
+    let l = dot(own, weigh);
+    let tint = own - vec3f(l);
+    let denoise = u.detail.y;
+    let sl = max(0.05 * denoise, 1e-6);
+    let sc = max(0.1 * denoise, 1e-6);
+    var light = vec2f(l, 1.0);
+    var colour = vec4f(tint, 1.0);
+    var mean = 0.0;
+    var ring = RING;
+    let n = select(4u, 16u, denoise > 0.0);
+    for (var i = 0u; i < n; i++) {
+        let c = picture(clamp(p + ring[i] * u.detail.z, vec2f(0.5), u.screen.xy - 0.5), 0.0);
+        let k = dot(c, weigh);
+        // Black: off the picture's edge.
+        let off = k < 0.5 / 255.0;
+        if i < 4u {
+            mean += select(k, l, off) / 4.0;
+        }
+        if denoise > 0.0 && !off {
+            let t = c - vec3f(k);
+            let dl = (k - l) * (k - l);
+            let dc = dot(t - tint, t - tint);
+            light += exp(-dl / (2.0 * sl * sl)) * vec2f(k, 1.0);
+            colour += exp(-dl / (8.0 * sl * sl) - dc / (2.0 * sc * sc)) * vec4f(t, 1.0);
+        }
+    }
+    let clean = light.x / light.y;
+    let detail = clean - mean;
+    let past = max(abs(detail) - 1.5 / 255.0 - 0.02 * denoise, 0.0) * sign(detail);
+    let lift = clamp(past * 2.0 * u.detail.x, -0.12, 0.12);
+    return clamp(vec3f(clean + lift) + colour.rgb / colour.a, vec3f(0.0), vec3f(1.0));
 }
 
 @fragment
@@ -469,8 +497,8 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         rgb = sum / f32(TAPS);
     } else {
         rgb = picture(p, 0.0);
-        if u.dither.z > 0.0 {
-            rgb = sharpened(rgb, p);
+        if u.detail.w > 0.5 {
+            rgb = detailed(rgb, p);
         }
     }
     var alpha = u.trans[0].z;

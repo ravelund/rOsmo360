@@ -1,6 +1,6 @@
 //! Colour effects on the framed picture: exposure, white balance, tone,
-//! saturation, a vignette, opacity and sharpness, keyframed per cut, plus
-//! the edit's fades from and to black.
+//! saturation, a vignette, opacity, sharpness and noise reduction, keyframed
+//! per cut, plus the edit's fades from and to black.
 //!
 //! They act on the stitched view, after framing, so the player and both
 //! export paths grade the same picture and a crossfade blends two graded
@@ -51,9 +51,12 @@ pub struct Grade {
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub lut: f64,
     /// 0..1: how much fine detail is lifted, before the LUT and the rest
-    /// (`Sharpen`). Cuts only: an overlay is drawn as it is.
+    /// (`Detail`). Cuts only: an overlay is drawn as it is.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub sharpness: f64,
+    /// 0..1: how much noise is evened out, before the sharpening.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub denoise: f64,
     /// 0..1: how far faded to black, from the edit's fades; not keyframed.
     #[serde(skip)]
     pub black: f64,
@@ -78,7 +81,7 @@ fn is_one(v: &f64) -> bool {
 }
 
 /// `Grade::values` of the picture untouched.
-pub const NEUTRAL: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0];
+pub const NEUTRAL: [f64; 13] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0];
 
 /// Stops of colour per unit of temperature or tint: at ±1, red and blue
 /// are four times apart, enough to neutralise shade or low sun.
@@ -90,13 +93,13 @@ impl Grade {
     }
 
     /// The fields as a list, for blending and the panel.
-    pub fn values(&self) -> [f64; 12] {
-        [self.exposure, self.contrast, self.highlights, self.shadows, self.temperature, self.tint, self.saturation, self.vibrance, self.vignette, self.opacity, self.lut, self.sharpness]
+    pub fn values(&self) -> [f64; 13] {
+        [self.exposure, self.contrast, self.highlights, self.shadows, self.temperature, self.tint, self.saturation, self.vibrance, self.vignette, self.opacity, self.lut, self.sharpness, self.denoise]
     }
 
-    pub fn from_values(v: [f64; 12]) -> Grade {
-        let [exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, vignette, opacity, lut, sharpness] = v;
-        Grade { exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, vignette, opacity, lut, sharpness, black: 0.0 }
+    pub fn from_values(v: [f64; 13]) -> Grade {
+        let [exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, vignette, opacity, lut, sharpness, denoise] = v;
+        Grade { exposure, contrast, highlights, shadows, temperature, tint, saturation, vibrance, vignette, opacity, lut, sharpness, denoise, black: 0.0 }
     }
 
     /// Grades display-encoded `rgb` (0..1) at screen point `at` (−1..1 each
@@ -158,18 +161,54 @@ impl Grade {
     }
 }
 
-/// Sharpening: a pixel's brightness against the mean of four around it,
-/// lifted. The same is added to R, G and B, so edges gain no colour and
-/// colour noise isn't lifted. It's worked out from the picture as framed,
-/// before the LUT. The shader's `sharpened` mirrors it; change them
-/// together.
+/// Noise reduction and sharpening, from the pixels around each. They work
+/// on the picture as framed, before the LUT. The shader's `detailed`
+/// mirrors `Detail::pixel`; change them together.
+///
+/// Noise reduction averages a pixel with the sixteen of `RING` that look
+/// like it, its brightness and its colour each on their own: colour noise
+/// is coarser and bears more of it. What differs more than noise does (an
+/// edge) hardly counts, so it stays. Sharpening then lifts the pixel's
+/// brightness away from the mean of the nearest four, the same on R, G and
+/// B, so edges gain no colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sharpen {
-    pub amount: f64,
-    /// How far away the four are: whole pixels, so that each is a pixel
-    /// of the picture and the shader and the CPU read the same ones.
-    pub radius: usize,
+pub struct Detail {
+    pub sharpen: f64,
+    pub denoise: f64,
+    /// How far away the nearest four are, in pixels of the view.
+    pub radius: f64,
 }
+
+/// Where the pixels compared are, in radii: the four sharpening uses, then
+/// the rest, spread so that coarse grain (a scaled-up video's covers
+/// several pixels) is averaged too.
+const RING: [[f64; 2]; 16] = [
+    [-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0],
+    [-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0],
+    [-2.0, -1.0], [1.0, -2.0], [2.0, 1.0], [-1.0, 2.0],
+    [-2.5, 1.0], [-1.0, -2.5], [2.5, -1.0], [1.0, 2.5],
+];
+
+/// At full noise reduction, how different in brightness and in colour a
+/// pixel may be and still count for much (the bell curve's width).
+const NOISE_LUMA: f64 = 0.05;
+const NOISE_COLOUR: f64 = 0.1;
+
+/// How finely what a camera looks at was recorded.
+#[derive(Clone, Copy, Debug)]
+pub enum Source {
+    /// A lens picture's pixels to a radian.
+    Lens(f64),
+    /// An ordinary video's height in pixels.
+    Flat(f64),
+}
+
+/// The radius where the source is at least as fine as the view. At one
+/// pixel a soft video (DV scaled up to 1080p) hardly changed: 1.2 levels
+/// RMS at full sharpness, against 4.4 at two.
+const SHARPEN_RADIUS: f64 = 2.0;
+/// The most it grows to, zoomed far in.
+const SHARPEN_WIDEST: f64 = 16.0;
 
 /// The lift at full sharpness, per unit of detail.
 const SHARPEN_GAIN: f64 = 2.0;
@@ -178,39 +217,88 @@ const SHARPEN_GAIN: f64 = 2.0;
 const SHARPEN_FROM: f64 = 1.5 / 255.0;
 const SHARPEN_MOST: f64 = 0.12;
 
-impl Sharpen {
-    /// For a `width` × `height` picture seen through `camera`, if it's to
-    /// be sharpened. The radius is a 1080th of the short side, so a bigger
-    /// export looks as sharp. A spin's blur is left blurred.
-    pub fn of(camera: &crate::view::Camera, width: f64, height: f64) -> Option<Sharpen> {
-        let amount = camera.grade.sharpness.clamp(0.0, 1.0);
-        let radius = (width.min(height) / 1080.0).round().max(1.0) as usize;
-        (amount > 0.0 && camera.blur <= 0.0).then_some(Sharpen { amount, radius })
+impl Detail {
+    /// For a `width` × `height` picture seen through `camera`, if it does
+    /// anything. The radius grows with the view's size, so a bigger export
+    /// looks as sharp, and with how many of its pixels one of the source's
+    /// covers: the proxy, or a view zoomed far in, has no detail between
+    /// neighbouring pixels. A spin's blur is left as it is.
+    pub fn of(camera: &crate::view::Camera, width: f64, height: f64, source: Source) -> Option<Detail> {
+        let (sharpen, denoise) = (camera.grade.sharpness.clamp(0.0, 1.0), camera.grade.denoise.clamp(0.0, 1.0));
+        // The view's pixels to one of the source's, at its middle.
+        let stretch = match source {
+            Source::Lens(per_radian) => {
+                let view = camera.planet.map_or(height / std::f64::consts::PI, |d| height / (2.0 * camera.zoom * (1.0 + d)));
+                view / per_radian
+            }
+            Source::Flat(pixels) => height / (2.0 * camera.crop.half as f64 * pixels),
+        };
+        let radius = (SHARPEN_RADIUS * (width.min(height) / 1080.0).round().max(1.0).max(stretch)).min(SHARPEN_WIDEST);
+        ((sharpen > 0.0 || denoise > 0.0) && camera.blur <= 0.0).then_some(Detail { sharpen, denoise, radius })
     }
 
-    /// What to add to each channel of a pixel `own` bright with these four
-    /// around it (0..1). Black ones are off the picture's edge (or as good
-    /// as black): they don't count, or the edge would get a bright line.
-    pub fn lift(&self, own: f64, around: [f64; 4]) -> f64 {
-        let mean = around.iter().map(|&l| if l < 0.5 / 255.0 { own } else { l }).sum::<f64>() / 4.0;
-        let detail = own - mean;
-        let past = (detail.abs() - SHARPEN_FROM).max(0.0) * detail.signum();
-        (past * SHARPEN_GAIN * self.amount).clamp(-SHARPEN_MOST, SHARPEN_MOST)
+    /// The pixel `own` (0..1) with `around(offset)` giving the picture that
+    /// many pixels away.
+    pub fn pixel(&self, own: [f64; 3], around: impl Fn([f64; 2]) -> [f64; 3]) -> [f64; 3] {
+        let l = luma(own);
+        let tint = own.map(|v| v - l);
+        let (mut light, mut lights) = (l, 1.0);
+        let (mut colour, mut colours) = (tint, 1.0);
+        let mut mean = 0.0;
+        let bell = |d2: f64, width: f64| (-d2 / (2.0 * width * width)).exp();
+        let n = if self.denoise > 0.0 { RING.len() } else { 4 };
+        for (i, [x, y]) in RING.into_iter().take(n).enumerate() {
+            let c = around([x * self.radius, y * self.radius]);
+            let k = luma(c);
+            // Black is off the picture's edge (or as good as black): it
+            // doesn't count, or the edge would get a bright line.
+            let off = k < 0.5 / 255.0;
+            if i < 4 {
+                mean += if off { l } else { k } / 4.0;
+            }
+            if self.denoise > 0.0 && !off {
+                let t = c.map(|v| v - k);
+                let dl = (k - l).powi(2);
+                let dc = (0..3).map(|j| (t[j] - tint[j]).powi(2)).sum::<f64>();
+                let w = bell(dl, NOISE_LUMA * self.denoise);
+                light += w * k;
+                lights += w;
+                let w = bell(dl, 2.0 * NOISE_LUMA * self.denoise) * bell(dc, NOISE_COLOUR * self.denoise);
+                for j in 0..3 {
+                    colour[j] += w * t[j];
+                }
+                colours += w;
+            }
+        }
+        let clean = light / lights;
+        // What's left of the noise in the four isn't detail either.
+        let detail = clean - mean;
+        let past = (detail.abs() - SHARPEN_FROM - 0.4 * NOISE_LUMA * self.denoise).max(0.0) * detail.signum();
+        let lift = (past * SHARPEN_GAIN * self.sharpen).clamp(-SHARPEN_MOST, SHARPEN_MOST);
+        colour.map(|v| (clean + v / colours + lift).clamp(0.0, 1.0))
     }
 
-    /// Sharpens 8-bit `rgb`, `width` pixels a row, as 0..1 values.
+    /// 8-bit `rgb`, `width` pixels a row, as 0..1 values.
     pub fn apply(&self, rgb: &[u8], width: usize) -> Vec<[f64; 3]> {
         let height = rgb.len() / 3 / width;
-        let light: Vec<f64> = rgb.chunks_exact(3).map(|c| luma([c[0], c[1], c[2]].map(|v| v as f64 / 255.0))).collect();
-        let r = self.radius;
+        let px = |x: usize, y: usize| {
+            let i = (y * width + x) * 3;
+            [0, 1, 2].map(|c| rgb[i + c] as f64 / 255.0)
+        };
+        // The colour at a point between pixels, held at the edges, as the
+        // shader draws the picture there.
+        let at = |x: f64, y: f64| {
+            let (x, y) = (x.clamp(0.0, (width - 1) as f64), y.clamp(0.0, (height - 1) as f64));
+            let (x0, y0) = (x as usize, y as usize);
+            let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
+            let (fx, fy) = (x.fract(), y.fract());
+            let (a, b, c, d) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+            [0, 1, 2].map(|i| (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy)
+        };
         let mut out = vec![[0.0; 3]; width * height];
         out.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
-            for (x, px) in row.iter_mut().enumerate() {
-                let at = |x: usize, y: usize| light[y * width + x];
-                let around = [at(x.saturating_sub(r), y), at((x + r).min(width - 1), y), at(x, y.saturating_sub(r)), at(x, (y + r).min(height - 1))];
-                let lift = self.lift(at(x, y), around);
-                let i = (y * width + x) * 3;
-                *px = [0, 1, 2].map(|c| (rgb[i + c] as f64 / 255.0 + lift).clamp(0.0, 1.0));
+            for (x, to) in row.iter_mut().enumerate() {
+                *to = self.pixel(px(x, y), |[dx, dy]| at(x as f64 + dx, y as f64 + dy));
             }
         });
         out
@@ -357,15 +445,37 @@ mod tests {
     }
 
     /// Sharpening lifts an edge both ways and leaves flat areas, faint
-    /// noise and the picture's own edge against black alone.
+    /// noise and the picture's own edge against black alone; noise
+    /// reduction evens noise out and keeps an edge.
     #[test]
-    fn sharpening_lifts_edges_only() {
-        let s = Sharpen { amount: 1.0, radius: 1 };
-        assert_eq!(s.lift(0.5, [0.5; 4]), 0.0);
-        assert_eq!(s.lift(0.5, [0.504, 0.5, 0.5, 0.504]), 0.0);
-        assert_eq!(s.lift(0.5, [0.0, 0.5, 0.5, 0.5]), 0.0);
-        assert!(s.lift(0.6, [0.4, 0.6, 0.6, 0.6]) > 0.05 && s.lift(0.4, [0.6, 0.4, 0.4, 0.4]) < -0.05);
-        assert_eq!(s.lift(1.0, [0.1; 4]), SHARPEN_MOST);
+    fn detail_sharpens_edges_and_evens_out_noise() {
+        let s = Detail { sharpen: 1.0, denoise: 0.0, radius: 1.0 };
+        let grey = |v: f64, d: &Detail, f: &dyn Fn([f64; 2]) -> f64| d.pixel([v; 3], |o| [f(o); 3])[0] - v;
+        assert!(grey(0.5, &s, &|_| 0.5).abs() < 1e-9);
+        assert!(grey(0.5, &s, &|[x, _]| if x != 0.0 { 0.504 } else { 0.5 }).abs() < 1e-9);
+        assert!(grey(0.5, &s, &|[x, _]| if x < 0.0 { 0.0 } else { 0.5 }).abs() < 1e-9);
+        assert!(grey(0.6, &s, &|[x, _]| if x < 0.0 { 0.4 } else { 0.6 }) > 0.05);
+        assert!(grey(0.4, &s, &|[x, _]| if x < 0.0 { 0.6 } else { 0.4 }) < -0.05);
+        assert!((grey(0.8, &s, &|_| 0.1) - SHARPEN_MOST).abs() < 1e-9);
+        let d = Detail { sharpen: 0.0, denoise: 1.0, radius: 1.0 };
+        // A speck 5 levels up comes most of the way down.
+        assert!(grey(0.52, &d, &|_| 0.5) < -0.017);
+        // An edge stays put.
+        assert!(grey(0.7, &d, &|[x, _]| if x < 0.0 { 0.3 } else { 0.7 }).abs() < 1e-3);
+        // A colour speck goes, its brightness kept.
+        let own = [0.55, 0.49, 0.5];
+        let c = d.pixel(own, |_| [luma(own); 3]);
+        assert!((c[0] - c[1]).abs() < 0.01 && (luma(c) - luma(own)).abs() < 1e-6, "{c:?}");
+        // The same picture from a softer source, or zoomed in on, is
+        // sharpened from further away.
+        let mut camera = crate::view::View::home(crate::view::Projection::Perspective).camera();
+        camera.grade.sharpness = 1.0;
+        let radius = |c: &crate::view::Camera, source| Detail::of(c, 1920.0, 1080.0, source).unwrap().radius;
+        assert_eq!(radius(&camera, Source::Flat(1080.0)), 2.0);
+        assert_eq!(radius(&camera, Source::Flat(540.0)), 4.0);
+        camera.crop.half /= 2.0;
+        assert_eq!(radius(&camera, Source::Flat(1080.0)), 4.0);
+        assert!(radius(&camera, Source::Lens(300.0)) > radius(&camera, Source::Lens(1100.0)));
         // Written only when set, so older projects read and save as before.
         let key = EffectKey { t: 1.0, grade: Grade { sharpness: 0.5, ..Default::default() }, ease: Ease::Smooth };
         assert_eq!(serde_json::to_string(&key).unwrap(), r#"{"t":1.0,"sharpness":0.5}"#);

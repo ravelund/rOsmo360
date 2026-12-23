@@ -108,6 +108,12 @@ impl Lens {
         Some((pu, pv, theta, edge as f64 / 255.0))
     }
 
+    /// How many pixels a radian covers, at its middle, in this lens's
+    /// picture `width` wide.
+    pub fn per_radian(&self, width: f64) -> f64 {
+        self.focal[0] * width / self.calib_dim[0] as f64
+    }
+
     /// RGB (0..255) at picture pixel (u, v) of this lens's frame, which may
     /// be a scaled-down copy (the LRF proxy) of the full-size picture.
     pub(crate) fn sample(&self, frames: &[Frame], u: f64, v: f64) -> [f64; 3] {

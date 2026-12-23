@@ -41,7 +41,7 @@ pub fn save(r: Request) -> Result<PathBuf> {
             Shot::Sphere { .. } => frame,
             Shot::View { camera, size } => {
                 let mut out = stitch::flat(&frame, size, &camera);
-                crate::grade_frame(&mut out, &camera);
+                crate::grade_frame(&mut out, &camera, crate::grade::Source::Flat(frame.height as f64));
                 out
             }
         };
@@ -73,7 +73,8 @@ pub fn save(r: Request) -> Result<PathBuf> {
             // With its LUT and effects, as the screen shows it: a D-Log M
             // cut was saved flat. The whole sphere stays as filmed.
             let mut out = stitch::render(&r.rig.lenses, &frames, (w, h), ray, None, &views, &seam);
-            crate::grade_frame(&mut out, &camera);
+            let lens = &r.rig.lenses[0];
+            crate::grade_frame(&mut out, &camera, crate::grade::Source::Lens(lens.per_radian(frames[lens.input].width as f64)));
             out
         }
     };

@@ -96,14 +96,16 @@ struct Uniforms {
     /// Its crop (`view::Crop`): centre x, y, half height, roll.
     crop: [f32; 4],
     /// 1 to dither the picture's last rounding to 8 bits, then the frame's
-    /// number for the noise (`Pipeline::dither`); then the sharpening's
-    /// amount (0 none) and radius in pixels (`grade::Sharpen`).
+    /// number for the noise (`Pipeline::dither`).
     dither: [f32; 4],
     /// The LUT before the effects (`lut.rs`): (1 if on, strength, size, 0),
     /// its domain's low and high ends.
     lut: [[f32; 4]; 3],
     /// The layer in a transition (`transition::Part::uniforms`).
     trans: [[f32; 4]; 4],
+    /// Sharpening and noise reduction (`grade::Detail`): how much of each,
+    /// the radius in pixels, and 1 if there's any.
+    detail: [f32; 4],
 }
 
 /// Numbers rigs and frames so each is uploaded once however often it is drawn.
@@ -531,8 +533,13 @@ impl Pipeline {
         }
         let mut u = Uniforms::zeroed();
         u.dither = dither.map_or([0.0; 4], |n| [1.0, (n % 65536) as f32, 0.0, 0.0]);
-        if let Some(s) = crate::grade::Sharpen::of(camera, size[0] as f64, size[1] as f64) {
-            (u.dither[2], u.dither[3]) = (s.amount as f32, s.radius as f32);
+        let source = shown.frame.pictures.first().map(|p| match rig.lenses.first() {
+            // A picture per lens, or squares of its height side by side.
+            Some(lens) => crate::grade::Source::Lens(lens.per_radian(p.height as f64)),
+            None => crate::grade::Source::Flat(p.height as f64),
+        });
+        if let Some(d) = source.and_then(|source| crate::grade::Detail::of(camera, size[0] as f64, size[1] as f64, source)) {
+            u.detail = [d.sharpen as f32, d.denoise as f32, d.radius as f32, 1.0];
         }
         u.user = rows(camera.user);
         // A negative mapping means equirect; see the shader's `screen_ray`.

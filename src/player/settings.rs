@@ -45,6 +45,8 @@ pub struct Settings {
     pub timeline_scale: f32,
     /// The view-angles strip shows under the transport row.
     pub view_angles: bool,
+    /// The histogram shows at the top of the Effects panel.
+    pub histogram: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +72,7 @@ impl Default for Settings {
             dlog_m_lut: None,
             timeline_scale: 1.0,
             view_angles: true,
+            histogram: false,
         }
     }
 }

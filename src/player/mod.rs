@@ -9,6 +9,7 @@ mod gpu;
 mod audio_panel;
 mod export_panel;
 mod handles;
+mod histogram;
 mod info;
 mod settings_panel;
 #[cfg(feature = "zero-copy")]
@@ -666,6 +667,8 @@ struct App {
     aspect: Aspect,
     /// The view-angles strip shows under the transport row.
     angles_shown: bool,
+    /// The histogram shows in the Effects panel.
+    histogram_shown: bool,
     /// A field of it as typed so far, until Enter or another message.
     angle_draft: Option<(angles::Angle, String)>,
     /// The keyboard's modifiers, for Shift on a scroll.
@@ -766,6 +769,7 @@ impl App {
             split: saved.timeline_scale,
             split_kept: saved.timeline_scale,
             angles_shown: saved.view_angles,
+            histogram_shown: saved.histogram,
             angle_draft: None,
             modifiers: keyboard::Modifiers::default(),
             scrubbing: None,
@@ -812,6 +816,7 @@ impl App {
             dlog_m_lut: self.dlog_m_lut.clone(),
             timeline_scale: self.split_kept,
             view_angles: self.angles_shown,
+            histogram: self.histogram_shown,
         }
     }
 
@@ -1267,31 +1272,11 @@ impl App {
         let rig_from_view = views[views.len() / 2];
         let dir = |fx: f64, fy: f64| crate::stitch::apply(rig_from_view, crate::stitch::apply(camera.user, camera.ray(aspect, [2.0 * fx - 1.0, 2.0 * fy - 1.0])));
         let mut channels: [Vec<f64>; 3] = Default::default();
-        // An ordinary video or picture has no lenses: its frame's one
-        // picture, cropped as the shader crops it. The eyedropper used to
-        // find nothing there and silently do nothing (the user's Nikon clip).
-        let flat = c.playback.media.flat;
-        let picture = frame.pictures.first().map_or(1.0, |p| p.width as f64 / p.height as f64);
         for gy in 0..N {
             for gx in 0..N {
                 let fx = area.x as f64 + (gx as f64 + 0.5) / N as f64 * area.width as f64;
                 let fy = area.y as f64 + (gy as f64 + 0.5) / N as f64 * area.height as f64;
-                if let Some(flat) = flat {
-                    if let Some([u, v]) = camera.flat_uv(aspect, picture, [2.0 * fx - 1.0, 2.0 * fy - 1.0])
-                        && let Some(rgb) = frame.flat_rgb_at(u, v, flat.hdr)
-                    {
-                        for k in 0..3 {
-                            channels[k].push(rgb[k]);
-                        }
-                    }
-                    continue;
-                }
-                let d = dir(fx, fy);
-                // The lens that weighs most there, as the blend would.
-                let best = rig.lenses.iter().filter_map(|l| l.project(d).map(|h| (l, h))).max_by(|a, b| (a.0.blend.weight(a.1.2) * a.1.3).total_cmp(&(b.0.blend.weight(b.1.2) * b.1.3)));
-                if let Some((lens, (u, v, _, _))) = best
-                    && let Some(rgb) = frame.rgb_at(lens, rig.tracks[lens.input], u, v)
-                {
+                if let Some(rgb) = histogram::picture_at(frame, rig, c.playback.media.flat, &camera, rig_from_view, aspect, [fx, fy]) {
                     for k in 0..3 {
                         channels[k].push(rgb[k]);
                     }
@@ -1306,6 +1291,15 @@ impl App {
             c[c.len() / 2]
         });
         Some((median, dir(area.x as f64 + area.width as f64 / 2.0, area.y as f64 + area.height as f64 / 2.0)))
+    }
+
+    /// The histogram of the playing cut as it looks now.
+    fn histogram(&self) -> Option<histogram::Histogram> {
+        let c = self.clip.as_ref()?;
+        let views = c.playback.rig_from_view(self.rolling_shutter);
+        let aspect = self.view_size.width as f64 / self.view_size.height.max(1.0) as f64;
+        let media = &c.playback.media;
+        Some(histogram::Histogram::of(c.shown.as_ref()?.frame(), &media.rig, media.flat, &self.camera(), views[views.len() / 2], aspect))
     }
 
     /// Export button, resolution and options, or a running export's progress.
@@ -4071,6 +4065,8 @@ fn clip_name(path: &Path) -> String {
 }
 
 /// Keyframe icons: a diamond with a plus (add or update) or a cross (delete).
+/// Bars of a histogram.
+const HISTOGRAM: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 17v-3M9 17V9M13 17V4M17 17v-6M21 17v-2"/></svg>"#;
 const PICK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3z"/></svg>"#;
 const KEY_ADD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"><path d="M10 2 18 10 10 18 2 10z" fill="white"/><path d="M19 15v8M15 19h8" stroke-linecap="round"/></svg>"#;
 const KEY_DELETE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"><path d="M10 2 18 10 10 18 2 10z"/><path d="m16 16 6 6M22 16l-6 6" stroke-linecap="round"/></svg>"#;

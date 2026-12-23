@@ -19,6 +19,8 @@ use iced::{Alignment, Element, Length};
 pub enum EffectMsg {
     /// Open or close the panel.
     Toggle,
+    /// Show or hide the histogram.
+    Histogram,
     /// Effect `i` (as in `PARAMS`) moved to this value.
     Set(usize, f64),
     /// A slider let go: the next move is a change of its own for undo.
@@ -101,8 +103,12 @@ const PARAMS: [(&str, f64, f64, &str); 10] = [
 /// beside the LUT picker.
 const LUT: usize = 10;
 
-/// Sharpness among them, shown for cuts only: overlays aren't sharpened.
-const SHARPNESS: usize = 11;
+/// Those among them that work on fine detail, shown for cuts only: overlays
+/// are drawn as they are.
+const DETAIL: [(usize, &str, &str); 2] = [
+    (11, "Sharpness", "Crisper fine detail. Judge a 360 clip paused at full resolution: the proxy is softer than the export"),
+    (12, "Noise reduction", "Evens out grain and colour speckle and keeps edges; too much smooths fine texture away"),
+];
 
 /// The panel's width.
 const WIDTH: f32 = 300.0;
@@ -231,6 +237,7 @@ impl App {
         let target = self.effect_target();
         match m {
             EffectMsg::Toggle => self.toggle_side(super::Side::Effects),
+            EffectMsg::Histogram => self.histogram_shown = !self.histogram_shown,
             EffectMsg::Set(p, v) => {
                 self.begin_drag();
                 self.change_effects(|g| {
@@ -582,17 +589,19 @@ impl App {
             ));
         }
         if !matches!(target, Some((Target::Overlay(_), _))) {
-            let v = grade.sharpness;
-            let reset = button(text("↺").size(13)).padding([0, 5]).style(button::text).on_press_maybe((enabled && v != 0.0).then(|| m(EffectMsg::Reset(Some(SHARPNESS)))));
-            sliders = sliders.push(tip(
-                column![
-                    row![text("Sharpness").width(Length::Fill), text(format!("{:.0} %", v * 100.0)).size(13), reset].spacing(4).align_y(Alignment::Center),
-                    slider(0.0..=1.0, v, |v| Message::Effect(EffectMsg::Set(SHARPNESS, v))).step(0.01).on_release(m(EffectMsg::Done)),
-                ]
-                .spacing(2),
-                text("Crisper fine detail. Judge it paused at full resolution: the proxy is softer than the export"),
-                tooltip::Position::Left,
-            ));
+            for (p, name, hint) in DETAIL {
+                let v = grade.values()[p];
+                let reset = button(text("↺").size(13)).padding([0, 5]).style(button::text).on_press_maybe((enabled && v != 0.0).then(|| m(EffectMsg::Reset(Some(p)))));
+                sliders = sliders.push(tip(
+                    column![
+                        row![text(name).width(Length::Fill), text(format!("{:.0} %", v * 100.0)).size(13), reset].spacing(4).align_y(Alignment::Center),
+                        slider(0.0..=1.0, v, move |v| Message::Effect(EffectMsg::Set(p, v))).step(0.01).on_release(m(EffectMsg::Done)),
+                    ]
+                    .spacing(2),
+                    text(hint),
+                    tooltip::Position::Left,
+                ));
+            }
         }
         let cut_name = match target {
             Some((Target::Cut(i), _)) => format!("{} {} · {}", if i.0 == 0 { "Cut" } else { "Upper cut" }, i.1 + 1, self.edit.cut(i).map_or(String::new(), |c| super::clip_name(&c.input))),
@@ -649,7 +658,23 @@ impl App {
             )
         };
         let close = tip(button(text("✕").size(14)).padding([0, 6]).style(button::text).on_press(m(EffectMsg::Toggle)), text("Close (G)"), tooltip::Position::Bottom);
-        let mut body = column![row![text("Effects").size(18).width(Length::Fill), close].align_y(Alignment::Center), text(cut_name).size(13)].spacing(10).padding(12);
+        let histogram = tip(
+            icon_button(super::HISTOGRAM, Some(m(EffectMsg::Histogram))),
+            text(if self.histogram_shown { "Hide the histogram" } else { "Show the histogram: how the picture spreads from black to white, with its LUT and effects" }),
+            tooltip::Position::Bottom,
+        );
+        let mut body = column![row![text("Effects").size(18).width(Length::Fill), histogram, close].spacing(4).align_y(Alignment::Center)].spacing(10).padding(12);
+        if self.histogram_shown
+            && let Some(h) = self.histogram()
+        {
+            let ends = row![
+                tip(text(format!("Black {:.1} %", h.black)).size(12), text("How much of the picture is all black"), tooltip::Position::Bottom),
+                iced::widget::space().width(Length::Fill),
+                tip(text(format!("Burnt out {:.1} %", h.white)).size(12), text("How much of the picture has a colour at its brightest, where detail is lost"), tooltip::Position::Bottom),
+            ];
+            body = body.push(column![iced::widget::canvas(h).width(Length::Fill).height(super::histogram::HEIGHT), ends].spacing(2));
+        }
+        body = body.push(text(cut_name).size(13));
         if let Some((Target::Cut(i), _)) = target {
             body = body.push(self.lut_controls(i, &grade));
         }

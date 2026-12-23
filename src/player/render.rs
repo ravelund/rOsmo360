@@ -606,10 +606,11 @@ mod tests {
         }
     }
 
-    /// The shader sharpens as `Sharpen::apply` does, at the view's edges
+    /// The shader sharpens and evens out noise as `Detail::apply` does, at
+    /// the view's edges
     /// and beside the bars around a picture too.
     #[test]
-    fn gpu_sharpening_matches_the_cpu() {
+    fn gpu_detail_matches_the_cpu() {
         let Ok(mut gpu) = Gpu::new(false) else { return };
         let (w, h) = (96, 64);
         // Blocks of steps both ways.
@@ -624,18 +625,19 @@ mod tests {
             }
             f
         };
-        // As it is, and in a wider view with black either side.
-        for size in [(w, h), (160, 64)] {
+        // As it is, in a wider view with black either side, and enlarged,
+        // where the pixels compared are further apart.
+        for (size, sharpness, denoise) in [(w, h), (160, 64), (240, 160)].into_iter().flat_map(|s| [(s, 0.8, 0.0), (s, 0.0, 1.0), (s, 0.8, 1.0)]) {
             let mut camera = crate::view::View::home(crate::view::Projection::Perspective).camera();
             let mut want = draw_flat_as(&mut gpu, frame(), crate::hdr::Hdr::None, size, camera);
             let plain = want.rgb.clone();
-            camera.grade.sharpness = 0.8;
-            crate::grade_frame(&mut want, &camera);
+            (camera.grade.sharpness, camera.grade.denoise) = (sharpness, denoise);
+            crate::grade_frame(&mut want, &camera, crate::grade::Source::Flat(h as f64));
             let got = draw_flat_as(&mut gpu, frame(), crate::hdr::Hdr::None, size, camera);
             let worst = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(&a, &b)| (a as i32 - b as i32).abs()).max().unwrap();
             let (off, moved) = (worst(&got.rgb, &want.rgb), worst(&got.rgb, &plain));
-            eprintln!("{size:?}: {off} levels off, {moved} moved");
-            assert!(off <= 3 && moved > 15, "{size:?}: {off} off, {moved} moved");
+            eprintln!("{size:?}, {sharpness} {denoise}: {off} levels off, {moved} moved");
+            assert!(off <= 3 && moved > 5, "{size:?}: {off} off, {moved} moved");
         }
     }
 
