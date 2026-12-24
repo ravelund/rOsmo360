@@ -1,5 +1,15 @@
 # rOsmo360
 
+> 🎄 **An early Christmas gift from Norway: rOsmo360 has reached v1.0!**
+>
+> It has already become more than I imagined at first. I want to thank the contributors, and the users with their good suggestions, for making rOsmo better.
+>
+> It is a small product, and I had actually tried several times to make something usable, but failed. With today's modern AI, the border between the impossible and the possible seems to be getting more and more blurred. Finally, the joy of using the operating system you want and the tool you need can be decided more by us, the users and the community, instead of by what the corporations decide for us.
+>
+> I wish everyone a peaceful holiday. I have more plans, both for rOsmo and for other projects on GitHub.
+>
+> Holiday greetings from Ole and his crew of Claude agents 🙂
+
 A 360° video player and editor for **DJI Osmo 360** footage, written in Rust. It plays the camera's `.OSV` files directly: it stitches the two fisheye lenses, stabilises with the camera's gyro data and lets you look around freely, without going through DJI Studio. Then you can cut clips together on a timeline, with ordinary videos and photos beside them, keyframe the camera's view, add transitions, cutaways on a second video track, music, colour effects, titles and logos, and export a framed video.
 
 ![rOsmo360 editing a mountain hike: a rock tower under the title "Kyrkja, July 2026" with a small logo in the corner, and below it the view angles and the timeline: a text lane and an overlay lane, cuts from four clips with transitions between them, thumbnails and keyframe rows, and a soundtrack lane with its waveform and volume line](docs/screenshot.png)
